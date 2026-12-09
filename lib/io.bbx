@@ -1,0 +1,134 @@
+; io.bbx - printing and reading text
+.include "string.bbx"
+
+; putc(R0 = char)
+putc:
+        STORE R0, [.ch]
+        MOV R0, STDOUT
+        MOV R1, .ch
+        MOV R2, 1
+        SYS WRITE
+        RET
+.ch:    .data 0
+
+; newline()
+newline:
+        MOV R0, 10
+        JMP putc
+
+; puts(R0 = string), without a newline
+puts:
+        PUSH R0
+        CALL strlen
+        MOV R2, R0
+        POP R1
+        MOV R0, STDOUT
+        SYS WRITE
+        RET
+
+; println(R0 = string), with a newline
+println:
+        CALL puts
+        JMP newline
+
+; print_int(R0 = number), in signed decimal
+print_int:
+        MOV R2, R0              ; R2 = n, kept <= 0 so that the most negative number works too
+        MOV R3, 0               ; R3 = 1 if negative
+        CMP R2, 0
+        JL .neg
+        MOV R4, 0
+        SUB R4, R2
+        MOV R2, R4
+        JMP .start
+.neg:   MOV R3, 1
+.start: MOV R1, .buf+20         ; fill the buffer backwards from the end
+.digit: MOV R4, R2
+        MOD R4, 10              ; -9..0
+        MOV R5, '0'
+        SUB R5, R4
+        SUB R1, 1
+        STORE R5, [R1]
+        DIV R2, 10
+        CMP R2, 0
+        JNE .digit
+        CMP R3, 0
+        JE .print
+        SUB R1, 1
+        MOV R5, '-'
+        STORE R5, [R1]
+.print: MOV R2, .buf+20
+        SUB R2, R1              ; length
+        MOV R0, STDOUT
+        SYS WRITE
+        RET
+.buf:   .zero 20
+
+; print_hex(R0 = number, R1 = digits 1-16), lowercase and zero-padded: 255, 4 prints 00ff
+print_hex:
+        MOV R2, .buf
+        ADD R2, R1              ; R2 = end of the digits
+        MOV R3, R2              ; fill backwards from the end
+.digit: CMP R3, .buf
+        JLE .print
+        SUB R3, 1
+        MOV R4, R0
+        AND R4, 15
+        LOAD R4, [.hex+R4]
+        STORE R4, [R3]
+        SHR R0, 4
+        JMP .digit
+.print: SUB R2, .buf            ; length
+        MOV R1, .buf
+        MOV R0, STDOUT
+        SYS WRITE
+        RET
+.buf:   .zero 16
+.hex:   .data "0123456789abcdef"
+
+; read_line(R0 = buffer, R1 = buffer size) -> R0 = length, or -1 at end of input
+; Reads up to a newline (not stored). The result is always 0-terminated;
+; characters that don't fit are dropped.
+read_line:
+        MOV R4, R0              ; R4 = start
+        MOV R5, R0              ; R5 = write position
+        MOV R6, R0
+        ADD R6, R1
+        SUB R6, 1               ; R6 = last cell, reserved for the terminator
+.next:  MOV R0, STDIN
+        MOV R1, .ch
+        MOV R2, 1
+        SYS READ
+        CMP R0, 0
+        JE .eof
+        LOAD R0, [.ch]
+        CMP R0, 10
+        JE .done
+        CMP R0, 13
+        JE .next
+        CMP R5, R6
+        JAE .next
+        STORE R0, [R5]
+        ADD R5, 1
+        JMP .next
+.eof:   CMP R5, R4
+        JNE .done
+        MOV R0, 0
+        STORE R0, [R5]
+        MOV R0, -1
+        RET
+.done:  MOV R0, 0
+        STORE R0, [R5]
+        MOV R0, R5
+        SUB R0, R4
+        RET
+.ch:    .data 0
+
+; read_int() -> R0: reads a line and parses it (0 if it isn't a number)
+read_int:
+        MOV R0, .buf
+        MOV R1, 32
+        CALL read_line
+        MOV R0, .buf
+        JMP parse_int
+.buf:   .zero 32

@@ -7,6 +7,12 @@ Blackbox is a small virtual computer. `bbxc` assembles a `.bbx` source file into
 ./bbx hello.bcx
 ```
 
+Anything after the program name is passed to the program, which reads it with `SYS ARG`:
+
+```sh
+./bbx hexdump.bcx somefile
+```
+
 ## The machine
 
 - Memory is 1,048,576 cells. Each cell holds a signed 64-bit number. There are no bytes: a character, a number and an address all take one cell.
@@ -53,7 +59,7 @@ So `R2`, `42`, `msg`, `msg+1` and `R2+msg-1` are all values. The constant part m
 | `.str "text", ...` | like `.data`, plus a terminating 0 |
 | `.zero n` | `n` cells of 0 |
 | `.equ NAME, value` | define a constant |
-| `.include "file"` | insert another file (path relative to the current file) |
+| `.include "file"` | insert another file (path relative to the current file); a file already included is skipped |
 | `.macro` / `.endm` | define a macro |
 
 Strings support the escapes `\n \t \r \0 \e \\ \" \'`.
@@ -80,24 +86,36 @@ main:   repeat_char '*', 10
 
 ## The standard library
 
-[lib/std.bbx](../lib/std.bbx) is written in Blackbox itself. Arguments go in `R0` to `R3` and the result comes back in `R0`. A routine may change `R0` to `R7` and leaves `R8` to `R14` alone.
+The library is written in Blackbox itself, in [lib/](../lib/). Arguments go in `R0` to `R3` and the result comes back in `R0`. A routine may change `R0` to `R7` and leaves `R8` to `R14` alone.
 
-| Routine | |
-| --- | --- |
-| `putc(R0 = char)` | print a character |
-| `newline()` | print `\n` |
-| `puts(R0 = string)` | print a string |
-| `println(R0 = string)` | print a string and `\n` |
-| `print_int(R0 = n)` | print a signed number |
-| `clear_screen()` | clear the terminal |
-| `read_line(R0 = buffer, R1 = size) -> length` | read a line (without the `\n`); `-1` at end of input |
-| `read_int() -> n` | read a line and parse it |
-| `strlen(R0 = s) -> length` | |
-| `strcmp(R0 = a, R1 = b) -> 0, <0 or >0` | |
-| `parse_int(R0 = s) -> n` | |
-| `memcpy(R0 = dest, R1 = src, R2 = count)` | |
-| `memset(R0 = dest, R1 = value, R2 = count)` | |
-| `rand_range(R0 = low, R1 = high) -> n` | random number, inclusive |
+`.include "../lib/std.bbx"` brings in all of it. To include less, include just the files you need; each one includes what it depends on.
+
+| File | Routine | |
+| --- | --- | --- |
+| io.bbx | `putc(R0 = char)` | print a character |
+| | `newline()` | print `
+` |
+| | `puts(R0 = string)` | print a string |
+| | `println(R0 = string)` | print a string and `
+` |
+| | `print_int(R0 = n)` | print a signed number |
+| | `print_hex(R0 = n, R1 = digits)` | print in hex, zero-padded to `digits` (1 to 16) |
+| | `read_line(R0 = buffer, R1 = size) -> length` | read a line (without the `
+`); `-1` at end of input |
+| | `read_int() -> n` | read a line and parse it |
+| string.bbx | `strlen(R0 = s) -> length` | |
+| | `strcmp(R0 = a, R1 = b) -> 0, <0 or >0` | |
+| | `parse_int(R0 = s) -> n` | |
+| mem.bbx | `memcpy(R0 = dest, R1 = src, R2 = count)` | |
+| | `memset(R0 = dest, R1 = value, R2 = count)` | |
+| math.bbx | `abs(R0 = n) -> n` | |
+| | `min(R0 = a, R1 = b) -> n` | |
+| | `max(R0 = a, R1 = b) -> n` | |
+| | `rand_range(R0 = low, R1 = high) -> n` | random number, inclusive |
+| term.bbx | `clear_screen()` | clear the terminal |
+| | `cursor_home()` | move the cursor to the top-left corner |
+| | `move_to(R0 = x, R1 = y)` | move the cursor; the top-left corner is 0, 0 |
+| | `hide_cursor()`, `show_cursor()` | |
 
 Strings end with a 0 cell, one character per cell.
 

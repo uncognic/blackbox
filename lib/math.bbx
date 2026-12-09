@@ -1,0 +1,33 @@
+; math.bbx - numbers
+
+; rand_range(R0 = low, R1 = high) -> R0 in low..high, inclusive
+rand_range:
+        MOV R2, R0
+        MOV R3, R1
+        SUB R3, R2
+        ADD R3, 1               ; size of the range
+        SYS RANDOM
+        SHR R0, 1               ; make it non-negative
+        MOD R0, R3
+        ADD R0, R2
+        RET
+
+; abs(R0 = n) -> R0
+abs:    CMP R0, 0
+        JGE .done
+        MOV R1, 0
+        SUB R1, R0
+        MOV R0, R1
+.done:  RET
+
+; min(R0 = a, R1 = b) -> R0, the smaller one
+min:    CMP R0, R1
+        JLE .done
+        MOV R0, R1
+.done:  RET
+
+; max(R0 = a, R1 = b) -> R0, the larger one
+max:    CMP R0, R1
+        JGE .done
+        MOV R0, R1
+.done:  RET

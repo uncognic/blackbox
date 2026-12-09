@@ -1,4 +1,4 @@
-/* bbx: the Blackbox virtual machine. Usage: bbx program.bcx */
+/* bbx: the Blackbox virtual machine. Usage: bbx program.bcx [arguments...] */
 #define _POSIX_C_SOURCE 200809L
 #include <stdarg.h>
 #include <stdint.h>
@@ -6,14 +6,15 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <fcntl.h>
 #include "opcodes.h"
 
 #ifdef _WIN32
 #include <windows.h>
 #include <bcrypt.h>
 #include <conio.h>
+#include <io.h>
 #else
-#include <fcntl.h>
 #include <termios.h>
 #include <unistd.h>
 #endif
@@ -26,6 +27,8 @@ static uint64_t pc, op_pc;
 static int zf, sf, cf, of;
 static FILE *files[MAX_FILES];
 static uint64_t start_ms;
+static int prog_argc; /* argument 0 is the .bcx path, like argv[0] in C */
+static char **prog_argv;
 
 static void fail(const char *fmt, ...)
 {
@@ -244,6 +247,20 @@ static void sys(int64_t n)
     case BBX_TIME:
         regs[0] = (int64_t)(now_ms() - start_ms);
         break;
+    case BBX_ARG: /* copies as much as fits, always 0-terminated; returns the full length */
+    {
+        if (a < 0 || a >= prog_argc)
+        {
+            regs[0] = -1;
+            break;
+        }
+        const char *s = prog_argv[a];
+        int64_t len = (int64_t)strlen(s);
+        for (int64_t i = 0; i < c && i <= len; i++)
+            *cell(b + i) = i < len && i < c - 1 ? (unsigned char)s[i] : 0;
+        regs[0] = len;
+        break;
+    }
     default:
         fail("unknown system call %lld", (long long)n);
     }
@@ -363,11 +380,13 @@ static void load(const char *path)
 
 int main(int argc, char *argv[])
 {
-    if (argc != 2)
+    if (argc < 2)
     {
-        fprintf(stderr, "usage: %s program.bcx\n", argv[0]);
+        fprintf(stderr, "usage: %s program.bcx [arguments...]\n", argv[0]);
         return 1;
     }
+    prog_argc = argc - 1;
+    prog_argv = argv + 1;
     mem = calloc(MEM_CELLS, sizeof *mem);
     if (!mem)
     {
@@ -381,6 +400,7 @@ int main(int argc, char *argv[])
         if (GetConsoleMode(h, &mode))
             SetConsoleMode(h, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
     }
+    _setmode(_fileno(stdin), _O_BINARY); /* read input byte for byte, no CRLF translation */
 #endif
     files[0] = stdin;
     files[1] = stdout;

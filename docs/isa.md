@@ -43,6 +43,7 @@ Conditional jumps use the result of the last `CMP a, b`. For example, `JL` jumps
 | `SYS RANDOM` | | a random 64-bit number |
 | `SYS GETKEY` | | the key being pressed, or -1. Doesn't wait |
 | `SYS TIME` | | milliseconds since the program started |
+| `SYS ARG` | `R0` = n, `R1` = address, `R2` = size | length of command-line argument n, or -1 if there is none. Copies it as a 0-terminated string, cut short if it doesn't fit. Argument 0 is the program's own path |
 
 Files `STDIN` (0), `STDOUT` (1) and `STDERR` (2) are always open.
 
