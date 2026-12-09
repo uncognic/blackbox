@@ -1,4 +1,0 @@
-
-@ENTRY
-PRINT "Hello from BASIC"
-HLT OK

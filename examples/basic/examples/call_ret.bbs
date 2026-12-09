@@ -1,8 +1,0 @@
-@ENTRY
-CALL program
-PRINT "Success"
-HLT OK
-
-LABEL program
-    PRINT "In program"
-    RETURN
