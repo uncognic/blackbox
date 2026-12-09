@@ -1,0 +1,23 @@
+; mem.bbx - blocks of memory
+
+; memcpy(R0 = destination, R1 = source, R2 = count)
+memcpy:
+        CMP R2, 0
+        JLE .done
+        LOAD R3, [R1]
+        STORE R3, [R0]
+        ADD R0, 1
+        ADD R1, 1
+        SUB R2, 1
+        JMP memcpy
+.done:  RET
+
+; memset(R0 = destination, R1 = value, R2 = count)
+memset:
+        CMP R2, 0
+        JLE .done
+        STORE R1, [R0]
+        ADD R0, 1
+        SUB R2, 1
+        JMP memset
+.done:  RET

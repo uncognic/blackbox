@@ -1,0 +1,45 @@
+; term.bbx - controlling the terminal with ANSI escape codes
+.include "io.bbx"
+
+; clear_screen()
+clear_screen:
+        MOV R0, .seq
+        JMP puts
+.seq:   .str "\e[2J\e[H"
+
+; cursor_home(): move the cursor to the top-left corner
+cursor_home:
+        MOV R0, .seq
+        JMP puts
+.seq:   .str "\e[H"
+
+; move_to(R0 = x, R1 = y): move the cursor; the top-left corner is 0, 0
+move_to:
+        PUSH R8
+        MOV R8, R0
+        MOV R0, .esc
+        PUSH R1
+        CALL puts
+        POP R0
+        ADD R0, 1               ; the terminal counts from 1
+        CALL print_int
+        MOV R0, ';'
+        CALL putc
+        MOV R0, R8
+        ADD R0, 1
+        CALL print_int
+        MOV R0, 'H'
+        CALL putc
+        POP R8
+        RET
+.esc:   .str "\e["
+
+; hide_cursor() / show_cursor()
+hide_cursor:
+        MOV R0, .seq
+        JMP puts
+.seq:   .str "\e[?25l"
+show_cursor:
+        MOV R0, .seq
+        JMP puts
+.seq:   .str "\e[?25h"
