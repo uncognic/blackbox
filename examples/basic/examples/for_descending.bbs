@@ -1,6 +1,0 @@
-@ENTRY
-FOR VAR I = 10 TO 0 STEP -1:
-    PRINT I
-NEXT I
-
-HLT OK

@@ -1,5 +1,0 @@
-@ENTRY
-CONST X = 10
-X = 20 // This should cause a compile error since X is a constant
-PRINT X
-HLT OK

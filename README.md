@@ -5,62 +5,40 @@
 | |_) | | (_| | (__|   <| |_) | (_) >  <
 |____/|_|\__,_|\___|_|\_\_.__/ \___/_/\_\
 ```
-A small, Turing-complete bytecode virtual machine with an assembly and BASIC-like language. It also features a disassembler/decompiler and debugger.
+A small virtual computer: 64-bit cells, 16 registers, about 20 instructions, and an assembler. Most of the standard library is written in Blackbox itself.
 
 ## Links
-- Docs (assembly): [docs/asm/DOCS.md](docs/asm/DOCS.md)
-- Docs (BASIC): [docs/basic/DOCS.md](docs/basic/DOCS.md)
-- ISA reference (assembly): [docs/asm/ISA.md](docs/asm/ISA.md)  
-- BASIC syntax reference: [docs/basic/SYNTAX.md](docs/basic/SYNTAX.md)
-- Debugger [docs/asm/DEBUGGER.md](docs/asm/DEBUGGER.md)
+- Docs: [docs/docs.md](docs/docs.md)
+- Instruction set: [docs/isa.md](docs/isa.md)
+- Standard library: [lib/std.bbx](lib/std.bbx)
 - Examples: [examples/](examples/)
 - License: [LICENSE](LICENSE)
 
 ## Build
-### Unix-like:
-1. Ensure you have GCC and CMake installed. On Ubuntu 24.04:
-```bash
-sudo apt install g++-14 cmake
-```
-2. Run the following commands in the project directory:
-```bash
-cmake -B build
-cmake --build build
-```
+It's plain C99 with no dependencies: `src/vm.c` is the VM (`bbx`), `src/asm.c` is the assembler (`bbxc`).
+
+### Unix-like
+Run `make` (any C compiler; set `CC` to choose one). `make test` runs the examples and checks their output.
 
 ### Windows
-#### Visual Studio 2022
-1. Ensure you have Visual Studio 2022 with the "Desktop development with C++" workload installed.
-2. Open the repo folder in Visual Studio
-3. Visual Studio will detect CMakeLists.txt and configure automatically.
-4. Build with Build All (Ctrl+Shift+B).
+Install [Zig](https://ziglang.org) (`winget install zig.zig`) and run `build.bat`. To use another compiler, set `CC` first, e.g. `set CC=clang`.
 
-#### Command Line (clang-cl)
-1. Ensure you have Visual Studio 2022 with the "Desktop development with C++" workload installed.
-2. Open the Developer Command Prompt for Visual Studio.
-3. Run the following in the project directory:
-```bat
-cmake -B build
-cmake --build build
+## Example
+
+```asm
+.include "../lib/std.bbx"
+
+main:   MOV R0, msg
+        CALL println
+        HALT
+
+msg:    .str "Hello, world!"
 ```
 
-## Examples
-
-Assemble and run the Hello World example in Assembly:
 ```sh
-./bbxc examples/helloworld.bbx hello.bcx
-./bbx hello.bcx
-```
-Compile and run the Hello World example in BASIC:
-```sh
-./bbxc examples/basic/helloworld.bbs hello.bcx
+./bbxc examples/hello.bbx hello.bcx
 ./bbx hello.bcx
 ```
 
-Or compile an arbitrary program (there are many examples)
-```sh
-./bbxc path/to/program.bbx program.bcx
-./bbx program.bcx
-```
 ## License
 This project is Free Software under the [GPLv3](LICENSE) license.

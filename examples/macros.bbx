@@ -1,0 +1,26 @@
+; Macros: $name is a parameter, @@name is a label unique to each use.
+.include "../lib/std.bbx"
+
+.macro repeat_char char, times
+        MOV R8, $times
+@@loop: MOV R0, $char
+        CALL putc
+        SUB R8, 1
+        CMP R8, 0
+        JG @@loop
+        CALL newline
+.endm
+
+.macro say text
+        MOV R0, @@str
+        CALL println
+        JMP @@end
+@@str:  .str $text
+@@end:
+.endm
+
+main:
+        repeat_char '*', 10
+        say "macros can hold data too"
+        repeat_char '-', 3
+        HALT

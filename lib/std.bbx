@@ -1,0 +1,226 @@
+; std.bbx - the Blackbox standard library
+; arguments in R0, R1, R2, R3
+; result in R0
+; a routine may change R0-R7, it must leave R8-R14 as they were
+; R15 (SP) is the stack pointer
+;
+; Strings are 0-terminated, one character per cell.
+
+; output
+
+; putc(R0 = char)
+putc:
+        STORE R0, [.ch]
+        MOV R0, STDOUT
+        MOV R1, .ch
+        MOV R2, 1
+        SYS WRITE
+        RET
+.ch:    .data 0
+
+; newline()
+newline:
+        MOV R0, 10
+        JMP putc
+
+; puts(R0 = string), without a newline
+puts:
+        PUSH R0
+        CALL strlen
+        MOV R2, R0
+        POP R1
+        MOV R0, STDOUT
+        SYS WRITE
+        RET
+
+; println(R0 = string), with a newline
+println:
+        CALL puts
+        JMP newline
+
+; print_int(R0 = number), in signed decimal
+print_int:
+        MOV R2, R0              ; R2 = n, kept <= 0 so that the most negative number works too
+        MOV R3, 0               ; R3 = 1 if negative
+        CMP R2, 0
+        JL .neg
+        MOV R4, 0
+        SUB R4, R2
+        MOV R2, R4
+        JMP .start
+.neg:   MOV R3, 1
+.start: MOV R1, .buf+20         ; fill the buffer backwards from the end
+.digit: MOV R4, R2
+        MOD R4, 10              ; -9..0
+        MOV R5, '0'
+        SUB R5, R4
+        SUB R1, 1
+        STORE R5, [R1]
+        DIV R2, 10
+        CMP R2, 0
+        JNE .digit
+        CMP R3, 0
+        JE .print
+        SUB R1, 1
+        MOV R5, '-'
+        STORE R5, [R1]
+.print: MOV R2, .buf+20
+        SUB R2, R1              ; length
+        MOV R0, STDOUT
+        SYS WRITE
+        RET
+.buf:   .zero 20
+
+; clear_screen()
+clear_screen:
+        MOV R0, .seq
+        JMP puts
+.seq:   .str "\e[2J\e[H"
+
+; input
+
+; read_line(R0 = buffer, R1 = buffer size) -> R0 = length, or -1 at end of input
+; Reads up to a newline (not stored). The result is always 0-terminated;
+; characters that don't fit are dropped.
+read_line:
+        MOV R4, R0              ; R4 = start
+        MOV R5, R0              ; R5 = write position
+        MOV R6, R0
+        ADD R6, R1
+        SUB R6, 1               ; R6 = last cell, reserved for the terminator
+.next:  MOV R0, STDIN
+        MOV R1, .ch
+        MOV R2, 1
+        SYS READ
+        CMP R0, 0
+        JE .eof
+        LOAD R0, [.ch]
+        CMP R0, 10
+        JE .done
+        CMP R0, 13
+        JE .next
+        CMP R5, R6
+        JAE .next
+        STORE R0, [R5]
+        ADD R5, 1
+        JMP .next
+.eof:   CMP R5, R4
+        JNE .done
+        MOV R0, 0
+        STORE R0, [R5]
+        MOV R0, -1
+        RET
+.done:  MOV R0, 0
+        STORE R0, [R5]
+        MOV R0, R5
+        SUB R0, R4
+        RET
+.ch:    .data 0
+
+; read_int() -> R0: reads a line and parses it (0 if it isn't a number)
+read_int:
+        MOV R0, .buf
+        MOV R1, 32
+        CALL read_line
+        MOV R0, .buf
+        JMP parse_int
+.buf:   .zero 32
+
+; strings
+
+; strlen(R0 = string) -> R0
+strlen:
+        MOV R1, R0
+.next:  LOAD R2, [R1]
+        CMP R2, 0
+        JE .done
+        ADD R1, 1
+        JMP .next
+.done:  SUB R1, R0
+        MOV R0, R1
+        RET
+
+; strcmp(R0 = a, R1 = b) -> R0 = 0 if equal, <0 if a < b, >0 if a > b
+strcmp:
+        LOAD R2, [R0]
+        LOAD R3, [R1]
+        CMP R2, R3
+        JNE .diff
+        CMP R2, 0
+        JE .diff
+        ADD R0, 1
+        ADD R1, 1
+        JMP strcmp
+.diff:  MOV R0, R2
+        SUB R0, R3
+        RET
+
+; parse_int(R0 = string) -> R0: optional spaces, optional '-', then digits
+parse_int:
+        MOV R1, R0
+        MOV R2, 0               ; result
+        MOV R3, 0               ; negative?
+.space: LOAD R4, [R1]
+        CMP R4, ' '
+        JNE .sign
+        ADD R1, 1
+        JMP .space
+.sign:  CMP R4, '-'
+        JNE .digit
+        MOV R3, 1
+        ADD R1, 1
+.digit: LOAD R4, [R1]
+        CMP R4, '0'
+        JL .end
+        CMP R4, '9'
+        JG .end
+        MUL R2, 10
+        SUB R4, '0'
+        ADD R2, R4
+        ADD R1, 1
+        JMP .digit
+.end:   CMP R3, 0
+        JE .ret
+        MOV R4, 0
+        SUB R4, R2
+        MOV R2, R4
+.ret:   MOV R0, R2
+        RET
+
+; memory
+
+; memcpy(R0 = destination, R1 = source, R2 = count)
+memcpy:
+        CMP R2, 0
+        JLE .done
+        LOAD R3, [R1]
+        STORE R3, [R0]
+        ADD R0, 1
+        ADD R1, 1
+        SUB R2, 1
+        JMP memcpy
+.done:  RET
+
+; memset(R0 = destination, R1 = value, R2 = count)
+memset:
+        CMP R2, 0
+        JLE .done
+        STORE R1, [R0]
+        ADD R0, 1
+        SUB R2, 1
+        JMP memset
+.done:  RET
+
+; misc
+
+; rand_range(R0 = low, R1 = high) -> R0 in low..high, inclusive
+rand_range:
+        MOV R2, R0
+        MOV R3, R1
+        SUB R3, R2
+        ADD R3, 1               ; size of the range
+        SYS RANDOM
+        SHR R0, 1               ; make it non-negative
+        MOD R0, R3
+        ADD R0, R2
+        RET

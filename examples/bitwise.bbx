@@ -1,0 +1,29 @@
+; Bitwise operations.
+.include "../lib/std.bbx"
+
+.macro show reg
+        MOV R0, $reg
+        CALL print_int
+        CALL newline
+.endm
+
+main:
+        MOV R8, 6
+        AND R8, 3
+        show R8                 ; 2
+        MOV R8, 6
+        OR R8, 1
+        show R8                 ; 7
+        MOV R8, 6
+        XOR R8, 3
+        show R8                 ; 5
+        MOV R8, 0
+        NOT R8
+        show R8                 ; -1
+        MOV R8, 1
+        SHL R8, 10
+        show R8                 ; 1024
+        MOV R8, -1
+        SHR R8, 60
+        show R8                 ; 15 (SHR is logical: zeros shift in)
+        HALT

@@ -1,0 +1,35 @@
+; Guess the number between 1 and 100.
+.include "../lib/std.bbx"
+
+main:
+        MOV R0, 1
+        MOV R1, 100
+        CALL rand_range
+        MOV R8, R0              ; the secret
+        MOV R9, 0               ; tries
+.ask:   MOV R0, prompt
+        CALL puts
+        CALL read_int
+        ADD R9, 1
+        CMP R0, R8
+        JE .win
+        JL .low
+        MOV R0, high
+        CALL println
+        JMP .ask
+.low:   MOV R0, low
+        CALL println
+        JMP .ask
+.win:   MOV R0, win
+        CALL puts
+        MOV R0, R9
+        CALL print_int
+        MOV R0, tries
+        CALL println
+        HALT
+
+prompt: .str "Guess (1-100): "
+high:   .str "Too high."
+low:    .str "Too low."
+win:    .str "Correct! It took you "
+tries:  .str " tries."

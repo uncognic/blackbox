@@ -1,0 +1,25 @@
+; Arithmetic: each line prints one result.
+.include "../lib/std.bbx"
+
+.macro show reg
+        MOV R0, $reg
+        CALL print_int
+        CALL newline
+.endm
+
+main:
+        MOV R8, 20
+        ADD R8, 10
+        show R8                 ; 30
+        SUB R8, 2
+        show R8                 ; 28
+        MUL R8, 2
+        show R8                 ; 56
+        DIV R8, 2
+        show R8                 ; 28
+        MOD R8, 3
+        show R8                 ; 1
+        MOV R8, -7
+        DIV R8, 2
+        show R8                 ; -3 (division rounds toward zero)
+        HALT

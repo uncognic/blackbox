@@ -1,9 +1,0 @@
-@ENTRY
-VAR X = 3
-WHILE X > 0:
-    PRINT "Countdown"
-    PRINT X
-    X = X - 1
-ENDWHILE
-PRINT "Done"
-HLT OK

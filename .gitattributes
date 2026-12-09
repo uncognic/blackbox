@@ -1,4 +1,6 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+# keep exact bytes for test fixtures and shell scripts
+tests/* text eol=lf
+*.sh text eol=lf
 *.bbx linguist-language=Assembly
-*.bbs linguist-language=BASIC

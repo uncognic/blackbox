@@ -1,0 +1,20 @@
+; Clears the screen and counts down, one number per second.
+.include "../lib/std.bbx"
+
+main:
+        MOV R8, 5
+.loop:  CALL clear_screen
+        MOV R0, R8
+        CALL print_int
+        CALL newline
+        MOV R0, 1000
+        SYS SLEEP
+        SUB R8, 1
+        CMP R8, 0
+        JG .loop
+        CALL clear_screen
+        MOV R0, liftoff
+        CALL println
+        HALT
+
+liftoff: .str "Liftoff!"

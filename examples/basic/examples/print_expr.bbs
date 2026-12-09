@@ -1,4 +1,0 @@
-@ENTRY
-VAR test = 10
-PRINT test + 5
-HLT OK

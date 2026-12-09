@@ -1,0 +1,95 @@
+; A brainfuck interpreter. Reads one line of brainfuck from input and runs it.
+;   echo '++++++++[>++++++++<-]>+.+.+.' | ./bbx brainfuck.bcx     -> ABC
+.include "../lib/std.bbx"
+
+.equ CODE_SIZE, 4096
+.equ TAPE_SIZE, 30000
+
+main:
+        MOV R0, code
+        MOV R1, CODE_SIZE
+        CALL read_line
+        MOV R8, code            ; R8 = instruction pointer
+        MOV R9, tape            ; R9 = data pointer
+
+.step:  LOAD R1, [R8]
+        CMP R1, 0
+        JE .end
+        CMP R1, '>'
+        JE .right
+        CMP R1, '<'
+        JE .left
+        CMP R1, '+'
+        JE .inc
+        CMP R1, '-'
+        JE .dec
+        CMP R1, '.'
+        JE .out
+        CMP R1, ','
+        JE .in
+        CMP R1, '['
+        JE .open
+        CMP R1, ']'
+        JE .close
+.next:  ADD R8, 1
+        JMP .step
+
+.right: ADD R9, 1
+        JMP .next
+.left:  SUB R9, 1
+        JMP .next
+.inc:   LOAD R1, [R9]
+        ADD R1, 1
+        AND R1, 255
+        STORE R1, [R9]
+        JMP .next
+.dec:   LOAD R1, [R9]
+        SUB R1, 1
+        AND R1, 255
+        STORE R1, [R9]
+        JMP .next
+.out:   LOAD R0, [R9]
+        CALL putc
+        JMP .next
+.in:    MOV R0, STDIN
+        MOV R1, R9
+        MOV R2, 1
+        SYS READ
+        JMP .next
+
+.open:  LOAD R1, [R9]           ; cell is 0: skip forward to the matching ]
+        CMP R1, 0
+        JNE .next
+        MOV R2, 1               ; R2 = nesting depth
+.fwd:   ADD R8, 1
+        LOAD R1, [R8]
+        CMP R1, '['
+        JNE .fwd2
+        ADD R2, 1
+.fwd2:  CMP R1, ']'
+        JNE .fwd
+        SUB R2, 1
+        CMP R2, 0
+        JNE .fwd
+        JMP .next
+
+.close: LOAD R1, [R9]           ; cell is not 0: jump back to the matching [
+        CMP R1, 0
+        JE .next
+        MOV R2, 1
+.back:  SUB R8, 1
+        LOAD R1, [R8]
+        CMP R1, ']'
+        JNE .back2
+        ADD R2, 1
+.back2: CMP R1, '['
+        JNE .back
+        SUB R2, 1
+        CMP R2, 0
+        JNE .back
+        JMP .next
+
+.end:   HALT
+
+code:   .zero CODE_SIZE
+tape:   .zero TAPE_SIZE

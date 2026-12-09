@@ -1,0 +1,23 @@
+; Prints the prime numbers below 50.
+.include "../lib/std.bbx"
+
+main:
+        MOV R8, 2               ; candidate
+.outer: MOV R9, 2               ; divisor
+.inner: MOV R1, R9
+        MUL R1, R9
+        CMP R1, R8
+        JG .prime               ; divisor^2 > candidate: no divisor found
+        MOV R1, R8
+        MOD R1, R9
+        CMP R1, 0
+        JE .next                ; divisible: not prime
+        ADD R9, 1
+        JMP .inner
+.prime: MOV R0, R8
+        CALL print_int
+        CALL newline
+.next:  ADD R8, 1
+        CMP R8, 50
+        JL .outer
+        HALT

@@ -1,0 +1,47 @@
+; Writes a file, then reads it back.
+.include "../lib/std.bbx"
+
+main:
+        MOV R0, path            ; open for writing
+        MOV R1, 1
+        SYS OPEN
+        CMP R0, 0
+        JL .error
+        MOV R8, R0              ; R8 = fd
+        MOV R0, text
+        CALL strlen
+        MOV R2, R0
+        MOV R0, R8
+        MOV R1, text
+        SYS WRITE
+        MOV R0, R8
+        SYS CLOSE
+
+        MOV R0, path            ; open for reading
+        MOV R1, 0
+        SYS OPEN
+        CMP R0, 0
+        JL .error
+        MOV R8, R0
+        MOV R0, R8
+        MOV R1, 6               ; skip "Hello "
+        SYS SEEK
+        MOV R0, R8
+        MOV R1, buf
+        MOV R2, 63
+        SYS READ                ; R0 = cells read; buf is already 0-filled
+        MOV R0, R8
+        SYS CLOSE
+        MOV R0, buf
+        CALL println            ; from a file!
+        HALT
+
+.error: MOV R0, failed
+        CALL println
+        MOV R0, 1
+        SYS EXIT
+
+path:   .str "files_example.txt"
+text:   .str "Hello from a file!"
+failed: .str "could not open the file"
+buf:    .zero 64

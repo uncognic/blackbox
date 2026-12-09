@@ -1,0 +1,31 @@
+; Waits up to 3 seconds for a key press (GETKEY doesn't block).
+.include "../lib/std.bbx"
+
+main:
+        MOV R0, prompt
+        CALL println
+        SYS TIME
+        MOV R8, R0
+        ADD R8, 3000            ; deadline
+.wait:  SYS GETKEY
+        CMP R0, -1
+        JNE .got
+        MOV R0, 10
+        SYS SLEEP
+        SYS TIME
+        CMP R0, R8
+        JL .wait
+        MOV R0, none
+        CALL println
+        HALT
+.got:   MOV R9, R0
+        MOV R0, got
+        CALL puts
+        MOV R0, R9
+        CALL print_int
+        CALL newline
+        HALT
+
+prompt: .str "Press a key..."
+none:   .str "No key pressed."
+got:    .str "Key code: "
