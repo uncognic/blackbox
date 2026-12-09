@@ -14,13 +14,13 @@ A small, Turing-complete bytecode virtual machine with a simple assembly languag
 - License: [LICENSE](LICENSE)
 
 ## Build
-### Unix-like:
-1. Ensure you have `gcc` and `make` installed
-2. Run `make` in the project directory
-### Windows MSVC
-1. Ensure you have atleast Visual Studio  2022 with the "Desktop development with C++" workload installed. 
-2. Open the Developer Command Prompt for Visual Studio.
-3. Run `build.bat` in the project directory.
+It's plain C99 with no dependencies: `src/vm.c` is the VM (`bbx`), `src/asm.c` is the assembler (`bbxc`).
+
+### Unix-like
+Run `make` (any C compiler; set `CC` to choose one). `make check` assembles every example.
+
+### Windows
+Install [Zig](https://ziglang.org) (`winget install zig.zig`) and run `build.bat`. To use another compiler, set `CC` first, e.g. `set CC=clang`.
 
 ## Examples
 
