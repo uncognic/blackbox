@@ -1,5 +1,5 @@
 /* bbxc: the Blackbox assembler. Usage: bbxc input.bbx output.bcx */
-#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700 /* realpath */
 #include <ctype.h>
 #include <errno.h>
 #include <stdarg.h>
@@ -369,8 +369,36 @@ static void process_line(const char *text, int depth)
     free(copy);
 }
 
+/* Each file is only included once, so library files can include what they
+   need without clashing. Files are compared by their full path. */
+static int already_included(const char *path)
+{
+    static char **seen;
+    static size_t n_seen;
+    char full[4096];
+#ifdef _WIN32
+    if (!_fullpath(full, path, sizeof full))
+        return 0;
+#else
+    if (!realpath(path, full))
+        return 0; /* doesn't exist: let fopen report it */
+#endif
+    for (size_t i = 0; i < n_seen; i++)
+#ifdef _WIN32
+        if (_stricmp(seen[i], full) == 0)
+#else
+        if (strcmp(seen[i], full) == 0)
+#endif
+            return 1;
+    seen = xrealloc(seen, (n_seen + 1) * sizeof *seen);
+    seen[n_seen++] = xstrdup(full);
+    return 0;
+}
+
 static void process_file(const char *path, int depth)
 {
+    if (already_included(path))
+        return;
     FILE *f = fopen(path, "rb");
     if (!f)
     {
