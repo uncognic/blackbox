@@ -1,0 +1,33 @@
+# Matches the existing style; running clang-format should change (almost) nothing.
+BasedOnStyle: LLVM
+Language: Cpp
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+
+# braces on their own line
+BreakBeforeBraces: Allman
+
+# keep the line breaks as written instead of rewrapping at 80 columns
+ColumnLimit: 0
+
+# `case OP_MOV: *r = value; break;` stays on one line; cases line up with switch
+AllowShortCaseLabelsOnASingleLine: true
+IndentCaseLabels: false
+
+# one-line helpers like `static int is_ident_char(int c) { return ...; }`
+AllowShortFunctionsOnASingleLine: All
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortBlocksOnASingleLine: Never
+
+# windows.h must stay before bcrypt.h
+SortIncludes: Never
+IncludeBlocks: Preserve
+
+PointerAlignment: Right
+AlignTrailingComments: true
+ReflowComments: false
+IndentPPDirectives: None
+MaxEmptyLinesToKeep: 1
+SpaceBeforeParens: ControlStatements
