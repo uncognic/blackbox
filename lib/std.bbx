@@ -1,9 +1,8 @@
-; std.bbx: the Blackbox standard library, written in Blackbox.
-;
-; Calling convention:
-;   arguments in R0, R1, R2, R3; result in R0
-;   a routine may change R0-R7; it must leave R8-R14 as they were
-;   R15 (SP) is the stack pointer
+; std.bbx - the Blackbox standard library
+; arguments in R0, R1, R2, R3
+; result in R0
+; a routine may change R0-R7, it must leave R8-R14 as they were
+; R15 (SP) is the stack pointer
 ;
 ; Strings are 0-terminated, one character per cell.
 
