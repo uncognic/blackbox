@@ -1,0 +1,103 @@
+; Prints a file as hex, like `hexdump -C`:
+;   bbx hexdump.bcx file
+;   bbx hexdump.bcx < file      (no argument: reads stdin)
+.include "../lib/io.bbx"
+
+main:   MOV R0, 1               ; argument 1 = the file name
+        MOV R1, path
+        MOV R2, 256
+        SYS ARG
+        CMP R0, -1
+        JE .start               ; no argument: keep reading stdin
+        MOV R0, path
+        MOV R1, 0               ; open for reading
+        SYS OPEN
+        CMP R0, -1
+        JE .nofile
+        STORE R0, [input]
+.start: MOV R8, 0               ; R8 = offset of the current line
+.line:  CALL fill               ; R0 = bytes in this line (16, or fewer at the end)
+        MOV R9, R0
+        CMP R9, 0
+        JE .end
+
+        MOV R0, R8              ; offset
+        MOV R1, 8
+        CALL print_hex
+        MOV R0, ' '
+        CALL putc
+
+        MOV R10, 0              ; 16 hex columns
+.hex:   CMP R10, 8              ; extra space in the middle
+        JNE .space
+        MOV R0, ' '
+        CALL putc
+.space: MOV R0, ' '
+        CALL putc
+        CMP R10, R9
+        JGE .blank
+        LOAD R0, [buf+R10]
+        MOV R1, 2
+        CALL print_hex
+        JMP .nexth
+.blank: MOV R0, blank           ; past the end of input, keep the columns lined up
+        CALL puts
+.nexth: ADD R10, 1
+        CMP R10, 16
+        JL .hex
+
+        MOV R0, open
+        CALL puts
+        MOV R10, 0              ; the bytes as text, '.' if not printable
+.text:  LOAD R0, [buf+R10]
+        CMP R0, ' '
+        JL .dot
+        CMP R0, '~'
+        JLE .char
+.dot:   MOV R0, '.'
+.char:  CALL putc
+        ADD R10, 1
+        CMP R10, R9
+        JL .text
+        MOV R0, close
+        CALL println
+
+        ADD R8, R9
+        CMP R9, 16
+        JE .line
+.end:   MOV R0, R8              ; final offset = total size
+        MOV R1, 8
+        CALL print_hex
+        CALL newline
+        HALT
+.nofile:
+        MOV R0, cant_open
+        CALL puts
+        MOV R0, path
+        CALL println
+        MOV R0, 1
+        SYS EXIT
+
+; fill() -> R0 = bytes read into buf, up to 16. Reading stdin returns one
+; line at a time, so keep reading until the buffer is full or the input ends.
+fill:   MOV R4, 0
+.more:  LOAD R0, [input]
+        MOV R1, buf+R4
+        MOV R2, 16
+        SUB R2, R4
+        SYS READ
+        CMP R0, 0
+        JE .done
+        ADD R4, R0
+        CMP R4, 16
+        JL .more
+.done:  MOV R0, R4
+        RET
+
+input:  .data STDIN             ; file being read
+path:   .zero 256
+cant_open: .str "hexdump: can't open "
+buf:    .zero 16
+blank:  .str "  "
+open:   .str "  |"
+close:  .str "|"
