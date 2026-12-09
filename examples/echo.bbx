@@ -1,0 +1,21 @@
+; Reads your name and greets you.
+.include "../lib/std.bbx"
+
+main:
+        MOV R0, prompt
+        CALL puts
+        MOV R0, name
+        MOV R1, 64
+        CALL read_line
+        MOV R0, hi
+        CALL puts
+        MOV R0, name
+        CALL puts
+        MOV R0, '!'
+        CALL putc
+        CALL newline
+        HALT
+
+prompt: .str "What's your name? "
+hi:     .str "Hello, "
+name:   .zero 64

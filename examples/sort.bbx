@@ -1,0 +1,45 @@
+; Bubble sort an array in place.
+.include "../lib/std.bbx"
+
+.equ COUNT, 8
+
+main:
+        MOV R0, numbers
+        MOV R1, COUNT
+        CALL sort
+        MOV R8, 0
+.print: LOAD R0, [numbers+R8]
+        CALL print_int
+        MOV R0, ' '
+        CALL putc
+        ADD R8, 1
+        CMP R8, COUNT
+        JL .print
+        CALL newline
+        HALT
+
+; sort(R0 = array, R1 = count)
+sort:
+        MOV R2, R1
+        SUB R2, 1               ; R2 = passes left
+.pass:  CMP R2, 0
+        JLE .done
+        MOV R3, 0               ; R3 = index
+.step:  CMP R3, R2
+        JGE .endp
+        MOV R6, R0
+        ADD R6, R3              ; R6 = &array[i]
+        LOAD R4, [R6]
+        LOAD R5, [R6+1]
+        CMP R4, R5
+        JLE .noswap
+        STORE R5, [R6]
+        STORE R4, [R6+1]
+.noswap:
+        ADD R3, 1
+        JMP .step
+.endp:  SUB R2, 1
+        JMP .pass
+.done:  RET
+
+numbers: .data 42, 7, -3, 19, 0, 88, 7, 1

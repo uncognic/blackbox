@@ -14,12 +14,11 @@ bbx$(EXE): src/vm.c src/opcodes.h
 bbxc$(EXE): src/asm.c src/opcodes.h
 	$(CC) $(CFLAGS) src/asm.c -o $@
 
-# Assemble every example (doesn't run them: several need keyboard input).
-check: all
-	@for f in examples/*.bbx; do ./bbxc$(EXE) $$f check.bcx || exit 1; done; rm -f check.bcx
-	@echo "all examples assemble"
+# Assembles every example and checks the output of the ones in tests/.
+test: all
+	sh tests/run.sh
 
 clean:
-	rm -f bbx bbxc bbx.exe bbxc.exe *.pdb check.bcx
+	rm -f bbx bbxc bbx.exe bbxc.exe *.pdb
 
-.PHONY: all check clean
+.PHONY: all test clean

@@ -3,113 +3,93 @@
 #define BBX_OPCODES_H
 
 /*
- * .bcx file layout (all integers little-endian):
+ * Memory is an array of MEM_CELLS signed 64-bit cells. Code and data share it:
+ * the program is loaded at address 0 and each instruction is exactly one cell.
  *
- *   "bcx"            3 bytes  magic
- *   data_size        u32      size of the data table in bytes
- *   data table       data_size bytes
- *   code             rest of the file
+ * .bcx file (little-endian):
+ *   "bcx"        3 bytes magic
+ *   entry        u32   address where execution starts
+ *   count        u32   number of cells that follow
+ *   cells        count * 8 bytes, loaded at address 0
  *
- * Jump/call targets are absolute byte offsets into the file.
+ * Instruction cell:
+ *   bits  0-7   opcode
+ *   bits  8-15  A   destination register, or condition code for JCC
+ *   bits 16-23  B   source register (used only if F_REG is set)
+ *   bits 24-31  flags
+ *   bits 32-63  imm signed 32-bit constant
+ *
+ * Every instruction has at most one "value" operand, computed as
+ *   value = imm + (flags & F_REG ? R[B] : 0)
+ * so `R2`, `42`, `label` and `R2+label` are all the same kind of operand.
+ * LOAD/STORE use the value as a memory address.
  */
 #define BCX_MAGIC "bcx"
 #define BCX_MAGIC_SIZE 3
-#define BCX_HEADER_SIZE (BCX_MAGIC_SIZE + 4)
+#define BCX_HEADER_SIZE (BCX_MAGIC_SIZE + 4 + 4)
 
-#define REGISTERS 99         /* R0 .. R98 */
-#define FILE_DESCRIPTORS 99  /* F0 .. F98 */
-#define STACK_SIZE 16384     /* initial stack capacity, in int64 slots */
+#define MEM_CELLS (1u << 20)
+#define REGISTERS 16
+#define REG_SP 15
 
-/* READSTR returns stack addresses with this bit set so PRINTSTR can tell
- * them apart from data-table offsets. */
-#define STACK_ADDR_FLAG 0x80000000u
+#define F_REG 0x01
 
-/* Operand notation used below:
- *   r   register        1 byte
- *   f   file descriptor 1 byte
- *   b   byte            1 byte
- *   i   immediate       4 bytes, signed
- *   a   address/offset  4 bytes, unsigned
- *   s   string          2 byte length + bytes
- */
 enum
 {
-    OP_HALT = 0x00,      /*                                              */
-    OP_NOP,              /* (CONTINUE)                                   */
-
-    /* data movement */
-    OP_MOV_REG,          /* r dst, r src                                 */
-    OP_MOV_IMM,          /* r dst, i                                     */
-    OP_PUSH_REG,         /* r                                            */
-    OP_PUSH_IMM,         /* i                                            */
-    OP_POP,              /* r                                            */
-    OP_LOAD,             /* r dst, a index                               */
-    OP_LOAD_REG,         /* r dst, r index                               */
-    OP_STORE,            /* r src, a index                               */
-    OP_STORE_REG,        /* r src, r index                               */
-    OP_LOADSTR,          /* a data offset, r dst                         */
-    OP_LOADBYTE,         /* a data offset, r dst                         */
-    OP_LOADWORD,         /* a data offset, r dst                         */
-    OP_LOADDWORD,        /* a data offset, r dst                         */
-    OP_LOADQWORD,        /* a data offset, r dst                         */
-
-    /* arithmetic / logic: dst = dst <op> src */
-    OP_ADD,              /* r dst, r src                                 */
+    OP_HALT,  /*                                         */
+    OP_MOV,   /* A = value                               */
+    OP_LOAD,  /* A = mem[value]                          */
+    OP_STORE, /* mem[value] = A                          */
+    OP_ADD,   /* A = A + value                           */
     OP_SUB,
     OP_MUL,
-    OP_DIV,
-    OP_MOD,
+    OP_DIV,   /* signed                                  */
+    OP_MOD,   /* signed                                  */
     OP_AND,
     OP_OR,
     OP_XOR,
-    OP_NOT,              /* r                                            */
-    OP_INC,              /* r                                            */
-    OP_DEC,              /* r                                            */
-    OP_CMP,              /* r a, r b      sets flags from a - b          */
+    OP_SHL,
+    OP_SHR,   /* logical                                 */
+    OP_NOT,   /* A = ~A                                  */
+    OP_CMP,   /* set flags from A - value                */
+    OP_JMP,   /* pc = value                              */
+    OP_JCC,   /* if condition A holds: pc = value        */
+    OP_CALL,  /* push pc; pc = value                     */
+    OP_RET,   /* pc = pop                                */
+    OP_PUSH,  /* SP -= 1; mem[SP] = value                */
+    OP_POP,   /* A = mem[SP]; SP += 1                    */
+    OP_SYS,   /* system call number `value`              */
+    OP_COUNT
+};
 
-    /* control flow */
-    OP_JMP,              /* a target                                     */
-    OP_JE,
-    OP_JNE,
-    OP_JL,
-    OP_JGE,
-    OP_JB,
-    OP_JAE,
-    OP_CALL,             /* a target                                     */
-    OP_RET,              /*                                              */
+/* Conditions for OP_JCC, after CMP a, b. */
+enum
+{
+    CC_E,  /* a == b                 */
+    CC_NE, /* a != b                 */
+    CC_L,  /* a <  b   signed        */
+    CC_LE, /* a <= b   signed        */
+    CC_G,  /* a >  b   signed        */
+    CC_GE, /* a >= b   signed        */
+    CC_B,  /* a <  b   unsigned      */
+    CC_BE, /* a <= b   unsigned      */
+    CC_A,  /* a >  b   unsigned      */
+    CC_AE, /* a >= b   unsigned      */
+};
 
-    /* stack capacity */
-    OP_ALLOC,            /* a n      ensure capacity >= n                */
-    OP_GROW,             /* a n      capacity += n                       */
-    OP_RESIZE,           /* a n      capacity = n                        */
-    OP_FREE,             /* a n      capacity -= n                       */
-    OP_PRINT_STACKSIZE,  /*                                              */
-
-    /* console I/O */
-    OP_WRITE,            /* b fd (1 or 2), s                             */
-    OP_PRINT,            /* b char                                       */
-    OP_NEWLINE,          /*                                              */
-    OP_PRINTREG,         /* r                                            */
-    OP_PRINTSTR,         /* r                                            */
-    OP_READ,             /* r      integer                               */
-    OP_READCHAR,         /* r                                            */
-    OP_READSTR,          /* r      line onto the stack, address into r   */
-    OP_GETKEY,           /* r      non-blocking, -1 if no key            */
-    OP_CLRSCR,           /*                                              */
-
-    /* files */
-    OP_FOPEN,            /* b mode (0=r 1=w 2=a), f, s filename          */
-    OP_FCLOSE,           /* f                                            */
-    OP_FREAD,            /* f, r      one byte, -1 on EOF                */
-    OP_FWRITE_REG,       /* f, r      one byte                           */
-    OP_FWRITE_IMM,       /* f, i      one byte                           */
-    OP_FSEEK_REG,        /* f, r                                         */
-    OP_FSEEK_IMM,        /* f, i                                         */
-
-    /* misc */
-    OP_SLEEP,            /* a milliseconds                               */
-    OP_RAND,             /* r               full 64-bit range            */
-    OP_RAND_RANGE,       /* r, i min, i max      inclusive               */
+/* System calls: arguments in R0, R1, R2; result in R0. */
+enum
+{
+    BBX_EXIT,   /* R0 = exit code                                              */
+    BBX_READ,   /* R0 = fd, R1 = addr, R2 = count -> cells read (0 at EOF)     */
+    BBX_WRITE,  /* R0 = fd, R1 = addr, R2 = count -> cells written             */
+    BBX_OPEN,   /* R0 = path addr (0-terminated), R1 = 0 r / 1 w / 2 a -> fd or -1 */
+    BBX_CLOSE,  /* R0 = fd                                                     */
+    BBX_SEEK,   /* R0 = fd, R1 = byte offset -> 0 or -1                        */
+    BBX_SLEEP,  /* R0 = milliseconds                                           */
+    BBX_RANDOM, /* -> random 64-bit value                                      */
+    BBX_GETKEY, /* -> key code, or -1 if no key is waiting (non-blocking)      */
+    BBX_TIME,   /* -> milliseconds since the VM started                        */
 };
 
 #endif

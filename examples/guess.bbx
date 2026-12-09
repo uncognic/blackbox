@@ -1,23 +1,35 @@
-%asm
-;Simple guessing game
-%main
-    WRITE 1 "Welcome to the Guessing Game!"
-    NEWLINE
-    WRITE 1 "Try to guess a number between 1 and 100."
-    NEWLINE
+; Guess the number between 1 and 100.
+.include "../lib/std.bbx"
 
-    RAND R00, 1, 100 ; Generate a random number between 1 and 100
-.guess:
-    WRITE 1 "Enter your guess: "
-    READ R01
-    CMP R01, R00
-    JE correct
-    JMP wrong
-.correct:
-    WRITE 1 "Congratulations! You guessed the number!"
-    NEWLINE
-    HALT
-.wrong:
-    WRITE 1 "Wrong guess. Try again!"
-    NEWLINE
-    JMP guess
+main:
+        MOV R0, 1
+        MOV R1, 100
+        CALL rand_range
+        MOV R8, R0              ; the secret
+        MOV R9, 0               ; tries
+.ask:   MOV R0, prompt
+        CALL puts
+        CALL read_int
+        ADD R9, 1
+        CMP R0, R8
+        JE .win
+        JL .low
+        MOV R0, high
+        CALL println
+        JMP .ask
+.low:   MOV R0, low
+        CALL println
+        JMP .ask
+.win:   MOV R0, win
+        CALL puts
+        MOV R0, R9
+        CALL print_int
+        MOV R0, tries
+        CALL println
+        HALT
+
+prompt: .str "Guess (1-100): "
+high:   .str "Too high."
+low:    .str "Too low."
+win:    .str "Correct! It took you "
+tries:  .str " tries."

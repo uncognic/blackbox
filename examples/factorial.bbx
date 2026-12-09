@@ -1,0 +1,27 @@
+; Recursive factorial, to show CALL/RET and the stack.
+.include "../lib/std.bbx"
+
+main:
+        MOV R8, 0
+.loop:  MOV R0, R8
+        CALL factorial
+        CALL print_int
+        CALL newline
+        ADD R8, 1
+        CMP R8, 20
+        JLE .loop
+        HALT
+
+; factorial(R0 = n) -> R0
+factorial:
+        CMP R0, 1
+        JG .recurse
+        MOV R0, 1
+        RET
+.recurse:
+        PUSH R0
+        SUB R0, 1
+        CALL factorial          ; R0 = (n-1)!
+        POP R1
+        MUL R0, R1
+        RET

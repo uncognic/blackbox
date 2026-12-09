@@ -1,42 +1,25 @@
-%asm
-%main
-    ;arithmetic operations example
+; Arithmetic: each line prints one result.
+.include "../lib/std.bbx"
 
-    ;Add operation
-    PUSH 20
-    POP R00
-    PUSH 10
-    POP R01
-    ADD R00, R01
-    PRINTREG R00 ;Result: 30
+.macro show reg
+        MOV R0, $reg
+        CALL print_int
+        CALL newline
+.endm
 
-    ;Subtract operation
-    NEWLINE
-    PUSH 2
-    POP R02
-    SUB R00, R02
-    PRINTREG R00 ;Result: 28
-
-    ;Multiply operation
-    NEWLINE
-    PUSH 2
-    POP R02
-    MUL R00, R02
-    PRINTREG R00 ;Result: 56
-
-    ;Divide operation
-    NEWLINE
-    PUSH 2
-    POP R02
-    DIV R00, R02
-    PRINTREG R00 ;Result: 28
-
-    ;Modulus operation
-    NEWLINE
-    MOV R00, 10
-    MOV R01, 3
-    MOD R00, R01
-    PRINTREG R00 ;Result: 1
-
-    NEWLINE
-    HALT
+main:
+        MOV R8, 20
+        ADD R8, 10
+        show R8                 ; 30
+        SUB R8, 2
+        show R8                 ; 28
+        MUL R8, 2
+        show R8                 ; 56
+        DIV R8, 2
+        show R8                 ; 28
+        MOD R8, 3
+        show R8                 ; 1
+        MOV R8, -7
+        DIV R8, 2
+        show R8                 ; -3 (division rounds toward zero)
+        HALT

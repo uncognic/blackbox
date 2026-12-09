@@ -18,35 +18,20 @@
 #include <unistd.h>
 #endif
 
-/* machine state */
+#define MAX_FILES 16
 
-static uint8_t *prog;        /* whole .bcx file */
-static size_t prog_size;
-static const uint8_t *data;  /* data table, inside prog */
-static uint32_t data_size;
-static size_t code_start;
-
-static size_t pc;
-static size_t op_pc;         /* address of the instruction being executed */
+static int64_t *mem;
 static int64_t regs[REGISTERS];
+static uint64_t pc, op_pc;
 static int zf, sf, cf, of;
-
-static int64_t *stack;
-static size_t sp, stack_cap;
-
-static size_t *calls;
-static size_t csp, calls_cap;
-
-static FILE *files[FILE_DESCRIPTORS];
-static int files_owned[FILE_DESCRIPTORS];
-
-/* errors */
+static FILE *files[MAX_FILES];
+static uint64_t start_ms;
 
 static void fail(const char *fmt, ...)
 {
     va_list ap;
     fflush(stdout);
-    fprintf(stderr, "bbx: error at pc=%zu: ", op_pc);
+    fprintf(stderr, "bbx: error at %llu: ", (unsigned long long)op_pc);
     va_start(ap, fmt);
     vfprintf(stderr, fmt, ap);
     va_end(ap);
@@ -54,107 +39,46 @@ static void fail(const char *fmt, ...)
     exit(1);
 }
 
-/* fetching operands */
-
-static const uint8_t *fetch(size_t n)
+static int64_t *cell(int64_t addr)
 {
-    if (n > prog_size - pc)
-        fail("truncated instruction");
-    const uint8_t *p = &prog[pc];
-    pc += n;
-    return p;
-}
-
-static uint8_t fetch8(void) { return *fetch(1); }
-
-static uint16_t fetch16(void)
-{
-    const uint8_t *p = fetch(2);
-    return (uint16_t)(p[0] | p[1] << 8);
-}
-
-static uint32_t fetch32(void)
-{
-    const uint8_t *p = fetch(4);
-    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
-}
-
-static int64_t fetch_imm(void) { return (int32_t)fetch32(); }
-
-static int64_t *fetch_reg(void)
-{
-    uint8_t r = fetch8();
-    if (r >= REGISTERS)
-        fail("invalid register R%u", r);
-    return &regs[r];
-}
-
-static FILE **fetch_file(void)
-{
-    uint8_t fd = fetch8();
-    if (fd >= FILE_DESCRIPTORS)
-        fail("invalid file descriptor F%u", fd);
-    return &files[fd];
-}
-
-static FILE *fetch_open_file(void)
-{
-    FILE **f = fetch_file();
-    if (!*f)
-        fail("file descriptor F%u is not open", (unsigned)(f - files));
-    return *f;
-}
-
-/* Reads `len` bytes from the data table at `off` as an unsigned little-endian value. */
-static uint64_t data_read(uint32_t off, unsigned len)
-{
-    if (off > data_size || len > data_size - off)
-        fail("data offset %u out of bounds", off);
-    uint64_t v = 0;
-    for (unsigned i = 0; i < len; i++)
-        v |= (uint64_t)data[off + i] << (8 * i);
-    return v;
-}
-
-/* control flow */
-
-static void jump(uint32_t addr)
-{
-    if (addr < code_start || addr >= prog_size)
-        fail("jump target %u out of bounds", addr);
-    pc = addr;
-}
-
-/* stack */
-
-static void stack_resize(size_t cap)
-{
-    int64_t *p = realloc(stack, (cap ? cap : 1) * sizeof *stack);
-    if (!p)
-        fail("out of memory");
-    stack = p;
-    if (cap > stack_cap)
-        memset(stack + stack_cap, 0, (cap - stack_cap) * sizeof *stack);
-    stack_cap = cap;
-    if (sp > stack_cap)
-        sp = stack_cap;
+    if (addr < 0 || addr >= (int64_t)MEM_CELLS)
+        fail("address %lld is outside memory (0-%u)", (long long)addr, MEM_CELLS - 1);
+    return &mem[addr];
 }
 
 static void push(int64_t v)
 {
-    if (sp >= stack_cap)
-        stack_resize(stack_cap + stack_cap / 2 + 1);
-    stack[sp++] = v;
+    regs[REG_SP]--;
+    *cell(regs[REG_SP]) = v;
 }
 
-static int64_t *stack_at(int64_t index)
+static int64_t pop(void)
 {
-    if (index < 0 || (uint64_t)index >= stack_cap)
-        fail("stack index %lld out of bounds (capacity %zu)", (long long)index, stack_cap);
-    return &stack[index];
+    if (regs[REG_SP] >= (int64_t)MEM_CELLS)
+        fail("stack underflow");
+    return *cell(regs[REG_SP]++);
 }
 
-/* platform helpers */
+static int condition(int cc)
+{
+    switch (cc)
+    {
+    case CC_E: return zf;
+    case CC_NE: return !zf;
+    case CC_L: return sf != of;
+    case CC_LE: return zf || sf != of;
+    case CC_G: return !zf && sf == of;
+    case CC_GE: return sf == of;
+    case CC_B: return cf;
+    case CC_BE: return cf || zf;
+    case CC_A: return !cf && !zf;
+    case CC_AE: return !cf;
+    }
+    fail("invalid condition code %d", cc);
+    return 0;
+}
+
+/* platform */
 
 static uint64_t random_u64(void)
 {
@@ -171,45 +95,48 @@ static uint64_t random_u64(void)
     return v;
 }
 
-static void sleep_ms(uint32_t ms)
+static uint64_t now_ms(void)
 {
 #ifdef _WIN32
-    Sleep(ms);
+    return GetTickCount64();
 #else
-    struct timespec ts = {ms / 1000, (long)(ms % 1000) * 1000000L};
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
+#endif
+}
+
+static void sleep_ms(int64_t ms)
+{
+    if (ms <= 0)
+        return;
+#ifdef _WIN32
+    Sleep((DWORD)ms);
+#else
+    struct timespec ts = {(time_t)(ms / 1000), (long)(ms % 1000) * 1000000L};
     nanosleep(&ts, NULL);
 #endif
 }
 
-static void clear_screen(void)
-{
-#ifdef _WIN32
-    fflush(stdout);
-    system("cls");
-#else
-    fputs("\x1b[2J\x1b[H", stdout);
-    fflush(stdout);
-#endif
-}
-
-/* Non-blocking key read. Returns -1 if no key is waiting. */
 static int64_t get_key(void)
 {
 #ifdef _WIN32
     return _kbhit() ? _getch() : -1;
 #else
     struct termios oldt, newt;
-    tcgetattr(STDIN_FILENO, &oldt);
-    newt = oldt;
-    newt.c_lflag &= ~(ICANON | ECHO);
-    tcsetattr(STDIN_FILENO, TCSANOW, &newt);
+    int is_tty = tcgetattr(STDIN_FILENO, &oldt) == 0;
+    if (is_tty)
+    {
+        newt = oldt;
+        newt.c_lflag &= ~(tcflag_t)(ICANON | ECHO);
+        tcsetattr(STDIN_FILENO, TCSANOW, &newt);
+    }
     int oldf = fcntl(STDIN_FILENO, F_GETFL, 0);
     fcntl(STDIN_FILENO, F_SETFL, oldf | O_NONBLOCK);
-
     int ch = getchar();
-
-    tcsetattr(STDIN_FILENO, TCSANOW, &oldt);
     fcntl(STDIN_FILENO, F_SETFL, oldf);
+    if (is_tty)
+        tcsetattr(STDIN_FILENO, TCSANOW, &oldt);
     if (ch == EOF)
     {
         clearerr(stdin);
@@ -219,18 +146,186 @@ static int64_t get_key(void)
 #endif
 }
 
-static void set_flags(int64_t a, int64_t b)
+/* system calls */
+
+static FILE *file(int64_t fd)
 {
-    int64_t res = (int64_t)((uint64_t)a - (uint64_t)b);
-    zf = res == 0;
-    sf = res < 0;
-    cf = (uint64_t)a < (uint64_t)b;
-    of = ((a ^ b) & (a ^ res)) < 0;
+    if (fd < 0 || fd >= MAX_FILES || !files[fd])
+        fail("file descriptor %lld is not open", (long long)fd);
+    return files[fd];
 }
 
-/* loading */
+/* Reads a 0-terminated string from memory, one character per cell. */
+static void read_string(int64_t addr, char *buf, size_t size)
+{
+    size_t i = 0;
+    for (; i + 1 < size; i++)
+        if ((buf[i] = (char)*cell(addr + (int64_t)i)) == '\0')
+            return;
+    fail("string at %lld is too long", (long long)addr);
+}
 
-static void load_program(const char *path)
+static void sys(int64_t n)
+{
+    int64_t a = regs[0], b = regs[1], c = regs[2];
+    switch (n)
+    {
+    case BBX_EXIT:
+        exit((int)a);
+    case BBX_READ:
+    {
+        FILE *f = file(a);
+        int64_t i = 0;
+        if (f == stdin)
+            fflush(stdout);
+        while (i < c)
+        {
+            int ch = fgetc(f);
+            if (ch == EOF)
+                break;
+            *cell(b + i++) = ch;
+            if (f == stdin && ch == '\n') /* like a terminal: return after each line */
+                break;
+        }
+        regs[0] = i;
+        break;
+    }
+    case BBX_WRITE:
+    {
+        FILE *f = file(a);
+        if (f == stderr)
+            fflush(stdout);
+        for (int64_t i = 0; i < c; i++)
+            fputc((int)(*cell(b + i) & 0xFF), f);
+        regs[0] = c;
+        break;
+    }
+    case BBX_OPEN:
+    {
+        static const char *modes[] = {"rb", "wb", "ab"};
+        char path[4096];
+        read_string(a, path, sizeof path);
+        if (b < 0 || b > 2)
+            fail("OPEN: mode must be 0 (read), 1 (write) or 2 (append)");
+        regs[0] = -1;
+        for (int fd = 3; fd < MAX_FILES; fd++)
+        {
+            if (!files[fd])
+            {
+                files[fd] = fopen(path, modes[b]);
+                if (files[fd])
+                    regs[0] = fd;
+                break;
+            }
+        }
+        break;
+    }
+    case BBX_CLOSE:
+        if (a > 2)
+        {
+            fclose(file(a));
+            files[a] = NULL;
+        }
+        break;
+    case BBX_SEEK:
+        regs[0] = fseek(file(a), (long)b, SEEK_SET) == 0 ? 0 : -1;
+        break;
+    case BBX_SLEEP:
+        fflush(stdout);
+        sleep_ms(a);
+        break;
+    case BBX_RANDOM:
+        regs[0] = (int64_t)random_u64();
+        break;
+    case BBX_GETKEY:
+        fflush(stdout);
+        regs[0] = get_key();
+        break;
+    case BBX_TIME:
+        regs[0] = (int64_t)(now_ms() - start_ms);
+        break;
+    default:
+        fail("unknown system call %lld", (long long)n);
+    }
+}
+
+/* execution */
+
+static void run(void)
+{
+    for (;;)
+    {
+        if (pc >= MEM_CELLS) /* op_pc still points at the jump that got us here */
+            fail("jumped outside memory, to %lld", (long long)pc);
+        op_pc = pc;
+        uint64_t ins = (uint64_t)mem[pc++];
+        unsigned op = ins & 0xFF;
+        unsigned a = (ins >> 8) & 0xFF;
+        unsigned b = (ins >> 16) & 0xFF;
+        unsigned flags = (ins >> 24) & 0xFF;
+        int64_t value = (int32_t)(uint32_t)(ins >> 32);
+
+        if (a >= REGISTERS || b >= REGISTERS)
+            fail("invalid register in instruction 0x%016llx", (unsigned long long)ins);
+        if (flags & F_REG)
+            value = (int64_t)((uint64_t)value + (uint64_t)regs[b]);
+        int64_t *r = &regs[a];
+
+        switch (op)
+        {
+        case OP_HALT: return;
+        case OP_MOV: *r = value; break;
+        case OP_LOAD: *r = *cell(value); break;
+        case OP_STORE: *cell(value) = *r; break;
+        /* + - * via unsigned so overflow wraps instead of being undefined */
+        case OP_ADD: *r = (int64_t)((uint64_t)*r + (uint64_t)value); break;
+        case OP_SUB: *r = (int64_t)((uint64_t)*r - (uint64_t)value); break;
+        case OP_MUL: *r = (int64_t)((uint64_t)*r * (uint64_t)value); break;
+        case OP_DIV:
+        case OP_MOD:
+            if (value == 0)
+                fail("division by zero");
+            if (value == -1) /* INT64_MIN / -1 would overflow */
+                *r = op == OP_DIV ? (int64_t)(0 - (uint64_t)*r) : 0;
+            else
+                *r = op == OP_DIV ? *r / value : *r % value;
+            break;
+        case OP_AND: *r &= value; break;
+        case OP_OR: *r |= value; break;
+        case OP_XOR: *r ^= value; break;
+        case OP_SHL: *r = (int64_t)((uint64_t)*r << (value & 63)); break;
+        case OP_SHR: *r = (int64_t)((uint64_t)*r >> (value & 63)); break;
+        case OP_NOT: *r = ~*r; break;
+        case OP_CMP:
+        {
+            int64_t res = (int64_t)((uint64_t)*r - (uint64_t)value);
+            zf = res == 0;
+            sf = res < 0;
+            cf = (uint64_t)*r < (uint64_t)value;
+            of = ((*r ^ value) & (*r ^ res)) < 0;
+            break;
+        }
+        case OP_JMP: pc = (uint64_t)value; break;
+        case OP_JCC: if (condition((int)a)) pc = (uint64_t)value; break;
+        case OP_CALL: push((int64_t)pc); pc = (uint64_t)value; break;
+        case OP_RET: pc = (uint64_t)pop(); break;
+        case OP_PUSH: push(value); break;
+        case OP_POP: *r = pop(); break;
+        case OP_SYS: sys(value); break;
+        default: fail("unknown opcode %u (running into data? check for a missing HALT or RET)", op);
+        }
+    }
+}
+
+static uint32_t read_u32(FILE *f)
+{
+    uint8_t b[4];
+    if (fread(b, 1, 4, f) != 4)
+        return UINT32_MAX;
+    return (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24;
+}
+
+static void load(const char *path)
 {
     FILE *f = fopen(path, "rb");
     if (!f)
@@ -238,313 +333,32 @@ static void load_program(const char *path)
         perror(path);
         exit(1);
     }
-    fseek(f, 0, SEEK_END);
-    long size = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (size < 0)
+    char magic[BCX_MAGIC_SIZE];
+    uint32_t entry = 0, count = 0;
+    int ok = fread(magic, 1, BCX_MAGIC_SIZE, f) == BCX_MAGIC_SIZE &&
+             memcmp(magic, BCX_MAGIC, BCX_MAGIC_SIZE) == 0;
+    if (ok)
     {
-        perror(path);
-        exit(1);
+        entry = read_u32(f);
+        count = read_u32(f);
+        ok = count <= MEM_CELLS && entry < MEM_CELLS;
     }
-    prog_size = (size_t)size;
-    prog = malloc(prog_size ? prog_size : 1);
-    if (!prog || fread(prog, 1, prog_size, f) != prog_size)
+    for (uint32_t i = 0; ok && i < count; i++)
     {
-        fprintf(stderr, "bbx: cannot read %s\n", path);
-        exit(1);
+        uint8_t b[8];
+        ok = fread(b, 1, 8, f) == 8;
+        uint64_t v = 0;
+        for (int k = 0; k < 8; k++)
+            v |= (uint64_t)b[k] << (8 * k);
+        mem[i] = (int64_t)v;
     }
     fclose(f);
-
-    if (prog_size < BCX_HEADER_SIZE || memcmp(prog, BCX_MAGIC, BCX_MAGIC_SIZE) != 0)
+    if (!ok)
     {
-        fprintf(stderr, "bbx: %s is not a .bcx program\n", path);
+        fprintf(stderr, "bbx: %s is not a valid .bcx program\n", path);
         exit(1);
     }
-    pc = BCX_MAGIC_SIZE;
-    data_size = fetch32();
-    if (data_size > prog_size - BCX_HEADER_SIZE)
-    {
-        fprintf(stderr, "bbx: %s: data table runs past end of file\n", path);
-        exit(1);
-    }
-    data = prog + BCX_HEADER_SIZE;
-    code_start = BCX_HEADER_SIZE + data_size;
-    pc = code_start;
-}
-
-/* main loop */
-
-static void run(void)
-{
-    while (pc < prog_size)
-    {
-        op_pc = pc;
-        uint8_t op = fetch8();
-        switch (op)
-        {
-        case OP_HALT:
-            return;
-        case OP_NOP:
-            break;
-
-        /* data movement */
-        case OP_MOV_REG: { int64_t *d = fetch_reg(); *d = *fetch_reg(); break; }
-        case OP_MOV_IMM: { int64_t *d = fetch_reg(); *d = fetch_imm(); break; }
-        case OP_PUSH_REG: push(*fetch_reg()); break;
-        case OP_PUSH_IMM: push(fetch_imm()); break;
-        case OP_POP:
-        {
-            int64_t *d = fetch_reg();
-            if (sp == 0)
-                fail("stack underflow");
-            *d = stack[--sp];
-            break;
-        }
-        case OP_LOAD: { int64_t *d = fetch_reg(); *d = *stack_at(fetch32()); break; }
-        case OP_LOAD_REG: { int64_t *d = fetch_reg(); *d = *stack_at(*fetch_reg()); break; }
-        case OP_STORE: { int64_t *s = fetch_reg(); *stack_at(fetch32()) = *s; break; }
-        case OP_STORE_REG: { int64_t *s = fetch_reg(); *stack_at(*fetch_reg()) = *s; break; }
-        case OP_LOADSTR:
-        {
-            uint32_t off = fetch32();
-            if (off >= data_size)
-                fail("data offset %u out of bounds", off);
-            *fetch_reg() = off;
-            break;
-        }
-        case OP_LOADBYTE: { uint32_t off = fetch32(); *fetch_reg() = (int64_t)data_read(off, 1); break; }
-        case OP_LOADWORD: { uint32_t off = fetch32(); *fetch_reg() = (int64_t)data_read(off, 2); break; }
-        case OP_LOADDWORD: { uint32_t off = fetch32(); *fetch_reg() = (int64_t)data_read(off, 4); break; }
-        case OP_LOADQWORD: { uint32_t off = fetch32(); *fetch_reg() = (int64_t)data_read(off, 8); break; }
-
-        /* arithmetic / logic (unsigned math for + - * so overflow wraps instead of being UB) */
-        case OP_ADD: { int64_t *d = fetch_reg(); *d = (int64_t)((uint64_t)*d + (uint64_t)*fetch_reg()); break; }
-        case OP_SUB: { int64_t *d = fetch_reg(); *d = (int64_t)((uint64_t)*d - (uint64_t)*fetch_reg()); break; }
-        case OP_MUL: { int64_t *d = fetch_reg(); *d = (int64_t)((uint64_t)*d * (uint64_t)*fetch_reg()); break; }
-        case OP_DIV:
-        case OP_MOD:
-        {
-            int64_t *d = fetch_reg();
-            int64_t s = *fetch_reg();
-            if (s == 0)
-                fail("division by zero");
-            if (s == -1) /* avoid INT64_MIN / -1 overflow */
-                *d = op == OP_DIV ? (int64_t)(0 - (uint64_t)*d) : 0;
-            else
-                *d = op == OP_DIV ? *d / s : *d % s;
-            break;
-        }
-        case OP_AND: { int64_t *d = fetch_reg(); *d &= *fetch_reg(); break; }
-        case OP_OR: { int64_t *d = fetch_reg(); *d |= *fetch_reg(); break; }
-        case OP_XOR: { int64_t *d = fetch_reg(); *d ^= *fetch_reg(); break; }
-        case OP_NOT: { int64_t *d = fetch_reg(); *d = ~*d; break; }
-        case OP_INC: { int64_t *d = fetch_reg(); *d = (int64_t)((uint64_t)*d + 1); break; }
-        case OP_DEC: { int64_t *d = fetch_reg(); *d = (int64_t)((uint64_t)*d - 1); break; }
-        case OP_CMP: { int64_t a = *fetch_reg(); set_flags(a, *fetch_reg()); break; }
-
-        /* control flow */
-        case OP_JMP: jump(fetch32()); break;
-        case OP_JE: { uint32_t t = fetch32(); if (zf) jump(t); break; }
-        case OP_JNE: { uint32_t t = fetch32(); if (!zf) jump(t); break; }
-        case OP_JL: { uint32_t t = fetch32(); if (sf != of) jump(t); break; }
-        case OP_JGE: { uint32_t t = fetch32(); if (sf == of) jump(t); break; }
-        case OP_JB: { uint32_t t = fetch32(); if (cf) jump(t); break; }
-        case OP_JAE: { uint32_t t = fetch32(); if (!cf) jump(t); break; }
-        case OP_CALL:
-        {
-            uint32_t t = fetch32();
-            if (csp >= calls_cap)
-            {
-                calls_cap = calls_cap ? calls_cap * 2 : 256;
-                calls = realloc(calls, calls_cap * sizeof *calls);
-                if (!calls)
-                    fail("out of memory");
-            }
-            calls[csp++] = pc;
-            jump(t);
-            break;
-        }
-        case OP_RET:
-            if (csp == 0)
-                fail("RET with empty call stack");
-            pc = calls[--csp];
-            break;
-
-        /* stack capacity */
-        case OP_ALLOC: { uint32_t n = fetch32(); if (n > stack_cap) stack_resize(n); break; }
-        case OP_GROW: stack_resize(stack_cap + fetch32()); break;
-        case OP_RESIZE: stack_resize(fetch32()); break;
-        case OP_FREE:
-        {
-            uint32_t n = fetch32();
-            if (n > stack_cap)
-                fail("FREE %u is larger than the stack (%zu)", n, stack_cap);
-            stack_resize(stack_cap - n);
-            break;
-        }
-        case OP_PRINT_STACKSIZE: printf("%zu", stack_cap); break;
-
-        /* console I/O */
-        case OP_WRITE:
-        {
-            uint8_t fd = fetch8();
-            uint16_t len = fetch16();
-            const uint8_t *s = fetch(len);
-            if (fd != 1 && fd != 2)
-                fail("WRITE fd must be 1 (stdout) or 2 (stderr), got %u", fd);
-            if (fd == 2)
-                fflush(stdout);
-            fwrite(s, 1, len, fd == 1 ? stdout : stderr);
-            break;
-        }
-        case OP_PRINT: putchar(fetch8()); break;
-        case OP_NEWLINE: putchar('\n'); break;
-        case OP_PRINTREG: printf("%lld", (long long)*fetch_reg()); break;
-        case OP_PRINTSTR:
-        {
-            uint64_t addr = (uint64_t)*fetch_reg();
-            if (addr & STACK_ADDR_FLAG)
-            {
-                for (int64_t i = (int64_t)(addr & ~(uint64_t)STACK_ADDR_FLAG); *stack_at(i) != 0; i++)
-                    putchar((int)*stack_at(i));
-            }
-            else
-            {
-                if (addr >= data_size || !memchr(data + addr, 0, data_size - addr))
-                    fail("PRINTSTR: no string at data offset %llu", (unsigned long long)addr);
-                fputs((const char *)data + addr, stdout);
-            }
-            break;
-        }
-        case OP_READ:
-        {
-            int64_t *d = fetch_reg();
-            long long v;
-            fflush(stdout);
-            *d = scanf("%lld", &v) == 1 ? v : 0;
-            break;
-        }
-        case OP_READCHAR:
-        {
-            int64_t *d = fetch_reg();
-            int c;
-            fflush(stdout);
-            while ((c = getchar()) == ' ' || c == '\t' || c == '\n' || c == '\r')
-                ;
-            *d = c == EOF ? 0 : c;
-            if (c != EOF) /* discard the rest of the line */
-                while ((c = getchar()) != EOF && c != '\n')
-                    ;
-            break;
-        }
-        case OP_READSTR:
-        {
-            int64_t *d = fetch_reg();
-            size_t start = sp;
-            int c;
-            fflush(stdout);
-            while ((c = getchar()) != EOF && c != '\n')
-                if (c != '\r')
-                    push(c);
-            push(0);
-            *d = (int64_t)(start | STACK_ADDR_FLAG);
-            break;
-        }
-        case OP_GETKEY: { int64_t *d = fetch_reg(); *d = get_key(); break; }
-        case OP_CLRSCR: clear_screen(); break;
-
-        /* files */
-        case OP_FOPEN:
-        {
-            static const char *modes[] = {"rb", "wb", "ab"};
-            uint8_t mode = fetch8();
-            FILE **f = fetch_file();
-            uint16_t len = fetch16();
-            static char name[UINT16_MAX + 1];
-            memcpy(name, fetch(len), len);
-            name[len] = '\0';
-            if (mode > 2)
-                fail("FOPEN: invalid mode %u", mode);
-            if (*f && files_owned[f - files])
-                fclose(*f);
-            files_owned[f - files] = 0;
-            if (strcmp(name, "/dev/stdout") == 0)
-                *f = stdout;
-            else if (strcmp(name, "/dev/stderr") == 0)
-                *f = stderr;
-            else if (strcmp(name, "/dev/stdin") == 0)
-                *f = stdin;
-            else
-            {
-                *f = fopen(name, modes[mode]);
-                if (!*f)
-                    fail("FOPEN: cannot open '%s'", name);
-                files_owned[f - files] = 1;
-            }
-            break;
-        }
-        case OP_FCLOSE:
-        {
-            FILE **f = fetch_file();
-            if (*f && files_owned[f - files])
-                fclose(*f);
-            *f = NULL;
-            files_owned[f - files] = 0;
-            break;
-        }
-        case OP_FREAD:
-        {
-            FILE *f = fetch_open_file();
-            int64_t *d = fetch_reg();
-            int c = fgetc(f);
-            if (c == EOF && ferror(f))
-                fail("FREAD: read error");
-            *d = c == EOF ? -1 : c;
-            break;
-        }
-        case OP_FWRITE_REG:
-        case OP_FWRITE_IMM:
-        {
-            FILE *f = fetch_open_file();
-            int64_t v = op == OP_FWRITE_REG ? *fetch_reg() : fetch_imm();
-            if (fputc((int)(v & 0xFF), f) == EOF)
-                fail("FWRITE: write error");
-            break;
-        }
-        case OP_FSEEK_REG:
-        case OP_FSEEK_IMM:
-        {
-            FILE *f = fetch_open_file();
-            int64_t off = op == OP_FSEEK_REG ? *fetch_reg() : fetch_imm();
-            if (fseek(f, (long)off, SEEK_SET) != 0)
-                fail("FSEEK: cannot seek to %lld", (long long)off);
-            break;
-        }
-
-        /* misc */
-        case OP_SLEEP:
-            fflush(stdout);
-            sleep_ms(fetch32());
-            break;
-        case OP_RAND: { int64_t *d = fetch_reg(); *d = (int64_t)random_u64(); break; }
-        case OP_RAND_RANGE:
-        {
-            int64_t *d = fetch_reg();
-            int64_t lo = fetch_imm(), hi = fetch_imm();
-            if (lo > hi)
-            {
-                int64_t t = lo;
-                lo = hi;
-                hi = t;
-            }
-            *d = lo + (int64_t)(random_u64() % (uint64_t)(hi - lo + 1));
-            break;
-        }
-
-        default:
-            fail("unknown opcode 0x%02X", op);
-        }
-    }
+    pc = entry;
 }
 
 int main(int argc, char *argv[])
@@ -554,8 +368,26 @@ int main(int argc, char *argv[])
         fprintf(stderr, "usage: %s program.bcx\n", argv[0]);
         return 1;
     }
-    load_program(argv[1]);
-    stack_resize(STACK_SIZE);
+    mem = calloc(MEM_CELLS, sizeof *mem);
+    if (!mem)
+    {
+        fputs("bbx: out of memory\n", stderr);
+        return 1;
+    }
+#ifdef _WIN32
+    { /* let ANSI escape sequences (colors, clear screen) work in the Windows console */
+        HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
+        DWORD mode;
+        if (GetConsoleMode(h, &mode))
+            SetConsoleMode(h, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+    }
+#endif
+    files[0] = stdin;
+    files[1] = stdout;
+    files[2] = stderr;
+    regs[REG_SP] = MEM_CELLS;
+    start_ms = now_ms();
+    load(argv[1]);
     run();
     return 0;
 }

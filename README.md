@@ -5,35 +5,40 @@
 | |_) | | (_| | (__|   <| |_) | (_) >  <
 |____/|_|\__,_|\___|_|\_\_.__/ \___/_/\_\
 ```
-A small, Turing-complete bytecode virtual machine with a simple assembly language and assembler/interpreter.
+A small virtual computer: 64-bit cells, 16 registers, about 20 instructions, and an assembler. Most of the standard library is written in Blackbox itself.
 
 ## Links
 - Docs: [docs/docs.md](docs/docs.md)
-- ISA reference: [docs/isa.md](docs/isa.md)  
-- Examples: [examples/](examples/)  
+- Instruction set: [docs/isa.md](docs/isa.md)
+- Standard library: [lib/std.bbx](lib/std.bbx)
+- Examples: [examples/](examples/)
 - License: [LICENSE](LICENSE)
 
 ## Build
 It's plain C99 with no dependencies: `src/vm.c` is the VM (`bbx`), `src/asm.c` is the assembler (`bbxc`).
 
 ### Unix-like
-Run `make` (any C compiler; set `CC` to choose one). `make check` assembles every example.
+Run `make` (any C compiler; set `CC` to choose one). `make test` runs the examples and checks their output.
 
 ### Windows
 Install [Zig](https://ziglang.org) (`winget install zig.zig`) and run `build.bat`. To use another compiler, set `CC` first, e.g. `set CC=clang`.
 
-## Examples
+## Example
 
-Assemble and run the Hello World example:
+```asm
+.include "../lib/std.bbx"
+
+main:   MOV R0, msg
+        CALL println
+        HALT
+
+msg:    .str "Hello, world!"
+```
+
 ```sh
-./bbxc examples/helloworld.bbx hello.bcx
+./bbxc examples/hello.bbx hello.bcx
 ./bbx hello.bcx
 ```
 
-Or compile an arbitrary program (there are many examples)
-```sh
-./bbxc path/to/program.bbx program.bcx
-./bbx program.bcx
-```
 ## License
 This project is Free Software under the [GPLv3](LICENSE) license.

@@ -1,0 +1,48 @@
+; Checks every conditional jump. Prints "ok" or which check failed.
+.include "../lib/std.bbx"
+
+; check a, b, jump: fails if `jump` is NOT taken after CMP a, b
+.macro taken a, b, jump
+        MOV R8, $a
+        CMP R8, $b
+        $jump @@ok
+        MOV R0, @@msg
+        JMP fail
+@@msg:  .str "not taken: $jump $a, $b"
+@@ok:
+.endm
+
+; fails if `jump` IS taken
+.macro not_taken a, b, jump
+        MOV R8, $a
+        CMP R8, $b
+        $jump @@bad
+        JMP @@ok
+@@bad:  MOV R0, @@msg
+        JMP fail
+@@msg:  .str "taken: $jump $a, $b"
+@@ok:
+.endm
+
+main:
+        taken 5, 5, JE
+        not_taken 5, 6, JE
+        taken 5, 6, JNE
+        taken -1, 1, JL         ; signed
+        not_taken 1, -1, JL
+        taken 5, 5, JLE
+        taken 2, 1, JG
+        taken 5, 5, JGE
+        taken 1, -1, JB         ; unsigned: -1 is the biggest number
+        taken 1, 1, JBE
+        taken -1, 1, JA
+        taken 7, 7, JAE
+        MOV R0, ok
+        CALL println
+        HALT
+
+fail:   CALL println
+        MOV R0, 1
+        SYS EXIT
+
+ok:     .str "ok"

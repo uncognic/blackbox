@@ -1,0 +1,9 @@
+; Hello, world!
+.include "../lib/std.bbx"
+
+main:
+        MOV R0, msg
+        CALL println
+        HALT
+
+msg:    .str "Hello, world!"

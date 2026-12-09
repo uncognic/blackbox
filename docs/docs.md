@@ -1,102 +1,112 @@
-# Blackbox documentation
+# Blackbox
 
-Blackbox is two programs:
-
-- `bbxc` assembles a `.bbx` source file into a `.bcx` bytecode file.
-- `bbx` runs a `.bcx` file.
+Blackbox is a small virtual computer. `bbxc` assembles a `.bbx` source file into a `.bcx` program, and `bbx` runs it.
 
 ```sh
-./bbxc program.bbx program.bcx
-./bbx program.bcx
+./bbxc examples/hello.bbx hello.bcx
+./bbx hello.bcx
 ```
+
+## The machine
+
+- Memory is 1,048,576 cells. Each cell holds a signed 64-bit number. There are no bytes: a character, a number and an address all take one cell.
+- Code and data share memory. The program is loaded at address 0. Each instruction takes exactly one cell, and a label is just the address of whatever follows it, whether that's code or data.
+- Registers: `R0` to `R15`, 64-bit. `R15` is the stack pointer, also called `SP`.
+- Stack: starts at the top of memory and grows down. `PUSH`, `POP`, `CALL` and `RET` use it.
+- Execution starts at the label `main` (or at address 0 if there's no `main`) and stops at `HALT`, at `SYS EXIT`, or when it runs into an empty (zero) cell.
 
 ## Source files
 
 ```asm
-; comments start with a semicolon
-%data                       ; optional, must come before %main
-    STR $greeting, "Hello\n"
-    DWORD $answer, 42
+; a comment
+.include "../lib/std.bbx"       ; pull in the standard library
 
-%main                       ; %entry also works
-    LOADSTR $greeting, R0
-    PRINTSTR R0
-    LOADDWORD $answer, R1
-    PRINTREG R1
-    NEWLINE
-    HALT
+main:   MOV R0, msg             ; R0 = address of msg
+        CALL println
+        HALT
+
+msg:    .str "Hello, world!"
 ```
 
-- Sections: `%data` holds constants, `%main` (or `%entry`) holds code. Execution starts at the top of `%main`. A leading `%asm` line is accepted but no longer required.
-- Case: mnemonics, registers and file descriptors are case-insensitive (`mov r1, 5` works). Labels and `$data` names are case-sensitive.
-- Operands are separated by commas and/or spaces.
-- Registers: `R0` to `R98`, each a signed 64-bit integer. `R1` and `R01` are the same register.
-- File descriptors: `F0` to `F98`.
-- Numbers: decimal (`42`, `-7`), hex (`0x2A`), binary (`0b101010`), or a character (`'A'`). Instruction immediates are 32-bit signed; out-of-range values are an error.
-- Strings: double-quoted. Escapes: `\n \t \r \0 \e \\ \" \'`. A `;` inside quotes is not a comment.
-- Labels: defined as `.name:` on their own line, referenced as `name` (e.g. `JMP name`).
+- One instruction per line. A label (`name:`) can sit on its own line or in front of an instruction.
+- Mnemonics and register names are case-insensitive. Labels and constants are case-sensitive.
+- Local labels start with a dot (`.loop`) and belong to the label above them, so every routine can have its own `.loop`. From elsewhere they're reachable as `routine.loop`.
 
-## Data section
+### Values
 
-| Directive | Stores |
+Most instructions take one value operand. A value is a sum of:
+
+- numbers: `42`, `-7`, `0x2A`, `0b101010`
+- characters: `'A'`, `'\n'`
+- labels and constants: `msg`, `COUNT`
+- at most one register: `R2`
+
+So `R2`, `42`, `msg`, `msg+1` and `R2+msg-1` are all values. The constant part must fit in 32 bits; put bigger numbers in `.data` and `LOAD` them.
+
+`LOAD` and `STORE` take a value in brackets, which is used as an address: `[R2]`, `[msg]`, `[msg+R2]`, `[SP+1]`.
+
+### Directives
+
+| Directive | Meaning |
 | --- | --- |
-| `STR $name, "text"` | NUL-terminated string |
-| `BYTE $name, n` | 1 byte |
-| `WORD $name, n` | 2 bytes |
-| `DWORD $name, n` | 4 bytes |
-| `QWORD $name, n` | 8 bytes |
+| `.data a, b, ...` | one cell per item; a `"string"` item becomes one cell per character |
+| `.str "text", ...` | like `.data`, plus a terminating 0 |
+| `.zero n` | `n` cells of 0 |
+| `.equ NAME, value` | define a constant |
+| `.include "file"` | insert another file (path relative to the current file) |
+| `.macro` / `.endm` | define a macro |
 
-Values may be given signed or unsigned (`BYTE $x, -1` and `BYTE $x, 255` are the same byte). They are always loaded back as unsigned.
+Strings support the escapes `\n \t \r \0 \e \\ \" \'`.
 
-## Macros
+### Macros
 
 ```asm
-%macro countdown n
-    MOV R0, $n
-.@@loop:
-    PRINTREG R0
-    NEWLINE
-    DEC R0
-    MOV R1, 0
-    CMP R0, R1
-    JNE @@loop
-%endmacro
+.macro repeat_char char, times
+        MOV R8, $times
+@@loop: MOV R0, $char
+        CALL putc
+        SUB R8, 1
+        CMP R8, 0
+        JG @@loop
+.endm
 
-%main
-    %countdown 3
-    HALT
+main:   repeat_char '*', 10
+        HALT
 ```
 
-- Define with `%macro <name> [params...]` ... `%endmacro`; invoke with `%name [args...]` (arguments are space-separated).
-- `$param` is replaced by the matching argument; `$1`, `$2`, ... refer to arguments by position. Extra arguments are allowed.
-- `@@name` becomes a label unique to each expansion, so a macro can be used more than once.
-- Macros can invoke other macros (up to 32 levels deep).
-- `$name` that isn't a parameter is left alone, so data references work inside macros.
+- Use a macro by writing its name like an instruction. Arguments are separated by commas.
+- `$name` is replaced by the argument; `$1`, `$2` and so on refer to arguments by position.
+- `@@name` becomes a label unique to each use, so a macro can be used many times.
 
-## Memory model
+## The standard library
 
-- Stack: an array of 64-bit slots, initially 16384 slots. `PUSH`/`POP` use it as a stack; `LOAD`/`STORE` index it directly like memory. Its capacity can be changed with `ALLOC`, `GROW`, `RESIZE` and `FREE`. New slots start at 0.
-- Call stack: separate from the stack above, used only by `CALL`/`RET`.
-- Data table: the read-only constants from `%data`.
-- Flags: `CMP a, b` computes `a - b` and sets zero, sign, carry and overflow flags for the conditional jumps.
+[lib/std.bbx](../lib/std.bbx) is written in Blackbox itself. Arguments go in `R0` to `R3` and the result comes back in `R0`. A routine may change `R0` to `R7` and leaves `R8` to `R14` alone.
+
+| Routine | |
+| --- | --- |
+| `putc(R0 = char)` | print a character |
+| `newline()` | print `\n` |
+| `puts(R0 = string)` | print a string |
+| `println(R0 = string)` | print a string and `\n` |
+| `print_int(R0 = n)` | print a signed number |
+| `clear_screen()` | clear the terminal |
+| `read_line(R0 = buffer, R1 = size) -> length` | read a line (without the `\n`); `-1` at end of input |
+| `read_int() -> n` | read a line and parse it |
+| `strlen(R0 = s) -> length` | |
+| `strcmp(R0 = a, R1 = b) -> 0, <0 or >0` | |
+| `parse_int(R0 = s) -> n` | |
+| `memcpy(R0 = dest, R1 = src, R2 = count)` | |
+| `memset(R0 = dest, R1 = value, R2 = count)` | |
+| `rand_range(R0 = low, R1 = high) -> n` | random number, inclusive |
+
+Strings end with a 0 cell, one character per cell.
 
 ## Errors
 
-The assembler reports errors as `file:line: error: message`. The VM reports runtime errors as `bbx: error at pc=N: message` and exits with status 1.
+The assembler reports errors as `file:line: error: ...`. The VM reports runtime errors as `bbx: error at <address>: ...` and exits with status 1.
 
-## File format
+## More
 
-All integers are little-endian.
-
-| Bytes | Contents |
-| --- | --- |
-| 3 | magic `bcx` |
-| 4 | data table size |
-| n | data table |
-| rest | code |
-
-Jump and call targets are absolute byte offsets into the file. Opcode numbers are in [src/opcodes.h](../src/opcodes.h).
-
-## Instruction set
-
-See [isa.md](isa.md).
+- [isa.md](isa.md): every instruction and system call, and the binary format
+- [examples/](../examples/): example programs
+- `make test`: runs the examples and checks their output against [tests/](../tests/)

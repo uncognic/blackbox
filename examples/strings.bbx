@@ -1,0 +1,43 @@
+; Strings are just cells in memory, one character each.
+.include "../lib/std.bbx"
+
+main:
+        MOV R0, hello
+        CALL strlen
+        CALL print_int          ; 5
+        CALL newline
+
+        MOV R0, hello           ; compare
+        MOV R1, world
+        CALL strcmp
+        CMP R0, 0
+        JGE .wrong
+        MOV R0, less
+        CALL println
+
+        MOV R0, buf             ; copy "hello" into buf, then change the first letter
+        MOV R1, hello
+        MOV R2, 6
+        CALL memcpy
+        MOV R1, 'j'
+        STORE R1, [buf]
+        MOV R0, buf
+        CALL println            ; jello
+
+        MOV R8, 0               ; walk the string one cell at a time
+.each:  LOAD R0, [hello+R8]
+        CMP R0, 0
+        JE .done
+        CALL putc
+        MOV R0, '.'
+        CALL putc
+        ADD R8, 1
+        JMP .each
+.done:  CALL newline
+        HALT
+.wrong: HALT
+
+hello:  .str "hello"
+world:  .str "world"
+less:   .str "hello < world"
+buf:    .zero 16

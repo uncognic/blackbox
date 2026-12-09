@@ -1,183 +1,95 @@
-%asm
-;simple brainfuck interpreter
-;pipe output to use
-;example:
-;echo '++++++++++[>+++++++>++++++++++>+++>+<<<<-]>++.>+.+++++++..+++.>++.<<+++++++++++++++.>.+++.------.--------.>+.>.' | ./bbx brainfuck.bcx
-%main
-	FOPEN w, F1, "/dev/stdout"
+; A brainfuck interpreter. Reads one line of brainfuck from input and runs it.
+;   echo '++++++++[>++++++++<-]>+.+.+.' | ./bbx brainfuck.bcx     -> ABC
+.include "../lib/std.bbx"
 
-	READSTR R02
+.equ CODE_SIZE, 4096
+.equ TAPE_SIZE, 30000
 
-	MOV R03, R02
-	MOV R09, 2147483647
-	AND R03, R09 ;R03 = program_start
+main:
+        MOV R0, code
+        MOV R1, CODE_SIZE
+        CALL read_line
+        MOV R8, code            ; R8 = instruction pointer
+        MOV R9, tape            ; R9 = data pointer
 
-	MOV R04, 0 ;program counter
+.step:  LOAD R1, [R8]
+        CMP R1, 0
+        JE .end
+        CMP R1, '>'
+        JE .right
+        CMP R1, '<'
+        JE .left
+        CMP R1, '+'
+        JE .inc
+        CMP R1, '-'
+        JE .dec
+        CMP R1, '.'
+        JE .out
+        CMP R1, ','
+        JE .in
+        CMP R1, '['
+        JE .open
+        CMP R1, ']'
+        JE .close
+.next:  ADD R8, 1
+        JMP .step
 
-	MOV R10, 0
-	MOV R11, 1
-	MOV R20, 62 ;'>'
-	MOV R21, 60 ;'<'
-	MOV R22, 43 ;'+'
-	MOV R23, 45 ;'-'
-	MOV R24, 46 ;'.'
-	MOV R25, 44 ;','
-	MOV R26, 91 ;'['
-	MOV R27, 93 ;']'
-	MOV R26, 91 ;'['
-	MOV R27, 93 ;']'
+.right: ADD R9, 1
+        JMP .next
+.left:  SUB R9, 1
+        JMP .next
+.inc:   LOAD R1, [R9]
+        ADD R1, 1
+        AND R1, 255
+        STORE R1, [R9]
+        JMP .next
+.dec:   LOAD R1, [R9]
+        SUB R1, 1
+        AND R1, 255
+        STORE R1, [R9]
+        JMP .next
+.out:   LOAD R0, [R9]
+        CALL putc
+        JMP .next
+.in:    MOV R0, STDIN
+        MOV R1, R9
+        MOV R2, 1
+        SYS READ
+        JMP .next
 
-	MOV R05, 0
+.open:  LOAD R1, [R9]           ; cell is 0: skip forward to the matching ]
+        CMP R1, 0
+        JNE .next
+        MOV R2, 1               ; R2 = nesting depth
+.fwd:   ADD R8, 1
+        LOAD R1, [R8]
+        CMP R1, '['
+        JNE .fwd2
+        ADD R2, 1
+.fwd2:  CMP R1, ']'
+        JNE .fwd
+        SUB R2, 1
+        CMP R2, 0
+        JNE .fwd
+        JMP .next
 
-.find_end:
-	MOV R12, R03
-	ADD R12, R05
-	LOAD R06, R12
-	CMP R06, R10
-	JE found_end
-	INC R05
-	JMP find_end
-.found_end:
-	MOV R28, R12
-	INC R28
+.close: LOAD R1, [R9]           ; cell is not 0: jump back to the matching [
+        CMP R1, 0
+        JE .next
+        MOV R2, 1
+.back:  SUB R8, 1
+        LOAD R1, [R8]
+        CMP R1, ']'
+        JNE .back2
+        ADD R2, 1
+.back2: CMP R1, '['
+        JNE .back
+        SUB R2, 1
+        CMP R2, 0
+        JNE .back
+        JMP .next
 
-MOV R07, 0 ;tape pointer
+.end:   HALT
 
-.main_loop:
-	MOV R05, R03
-	ADD R05, R04
-	LOAD R06, R05
-	CMP R06, R10
-	JE end_program
-
-	CMP R06, R20
-	JE op_gt
-	CMP R06, R21
-	JE op_lt
-	CMP R06, R22
-	JE op_plus
-	CMP R06, R23
-	JE op_minus
-	CMP R06, R24
-	JE op_dot
-	CMP R06, R25
-	JE op_comma
-	CMP R06, R26
-	JE op_lb
-	CMP R06, R27
-	JE op_rb
-
-	INC R04
-	JMP main_loop
-
-.op_gt:
-	INC R07
-	INC R04
-	JMP main_loop
-
-.op_lt:
-	DEC R07
-	INC R04
-	JMP main_loop
-
-.op_plus:
-	MOV R12, R28
-	ADD R12, R07
-	LOAD R08, R12
-	INC R08
-	STORE R08, R12
-	INC R04
-	JMP main_loop
-
-.op_minus:
-	MOV R12, R28
-	ADD R12, R07
-	LOAD R08, R12
-	DEC R08
-	STORE R08, R12
-	INC R04
-	JMP main_loop
-
-.op_dot:
-	MOV R12, R28
-	ADD R12, R07
-	LOAD R08, R12
-	FWRITE F1, R08
-	INC R04
-	JMP main_loop
-
-.op_comma:
-	MOV R12, R28
-	ADD R12, R07
-	READCHAR R08
-	STORE R08, R12
-	INC R04
-	JMP main_loop
-
-.op_lb:
-	MOV R12, R28
-	ADD R12, R07
-	LOAD R08, R12
-	CMP R08, R10
-	JE skip_loop
-	INC R04
-	JMP main_loop
-.skip_loop:
-	MOV R13, R11
-.scan_fwd:
-	INC R04
-	MOV R12, R03
-	ADD R12, R04
-	LOAD R06, R12
-	CMP R06, R26
-	JE inc_depth_fwd
-	CMP R06, R27
-	JE dec_depth_fwd
-	JMP scan_fwd
-.inc_depth_fwd:
-	INC R13
-	JMP scan_fwd
-.dec_depth_fwd:
-	DEC R13
-	CMP R13, R10
-	JE after_scan_fwd
-	JMP scan_fwd
-.after_scan_fwd:
-	INC R04
-	JMP main_loop
-
-.op_rb:
-	MOV R12, R28
-	ADD R12, R07
-	LOAD R08, R12
-	CMP R08, R10
-	JE after_rb
-	MOV R13, R11
-.scan_bwd:
-	DEC R04
-	MOV R12, R03
-	ADD R12, R04
-	LOAD R06, R12
-	CMP R06, R27
-	JE inc_depth_bwd
-	CMP R06, R26
-	JE dec_depth_bwd
-	JMP scan_bwd
-.inc_depth_bwd:
-	INC R13
-	JMP scan_bwd
-.dec_depth_bwd:
-	DEC R13
-	CMP R13, R10
-	JE found_lb
-	JMP scan_bwd
-.found_lb:
-	INC R04
-	JMP main_loop
-.after_rb:
-	INC R04
-	JMP main_loop
-
-.end_program:
-	HALT
-
+code:   .zero CODE_SIZE
+tape:   .zero TAPE_SIZE

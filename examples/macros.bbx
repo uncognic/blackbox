@@ -1,22 +1,26 @@
-%asm
+; Macros: $name is a parameter, @@name is a label unique to each use.
+.include "../lib/std.bbx"
 
-%macro loop_n cnt
-    MOV R00, $cnt
-.@@loop:
-    PRINT '.'
-    DEC R00
-    MOV R01, 0
-    CMP R00, R01
-    JNE @@loop
-%endmacro
+.macro repeat_char char, times
+        MOV R8, $times
+@@loop: MOV R0, $char
+        CALL putc
+        SUB R8, 1
+        CMP R8, 0
+        JG @@loop
+        CALL newline
+.endm
 
-%macro hello
-    WRITE 1 "Hello from macro!"
-    NEWLINE
-%endmacro
+.macro say text
+        MOV R0, @@str
+        CALL println
+        JMP @@end
+@@str:  .str $text
+@@end:
+.endm
 
-%main
-    %loop_n 3
-    %hello
-
-    HALT
+main:
+        repeat_char '*', 10
+        say "macros can hold data too"
+        repeat_char '-', 3
+        HALT

@@ -1,0 +1,32 @@
+; FizzBuzz from 1 to 15.
+.include "../lib/std.bbx"
+
+main:
+        MOV R8, 1
+.loop:  MOV R9, 0               ; printed anything yet?
+        MOV R1, R8
+        MOD R1, 3
+        CMP R1, 0
+        JNE .not3
+        MOV R0, fizz
+        CALL puts
+        MOV R9, 1
+.not3:  MOV R1, R8
+        MOD R1, 5
+        CMP R1, 0
+        JNE .not5
+        MOV R0, buzz
+        CALL puts
+        MOV R9, 1
+.not5:  CMP R9, 0
+        JNE .next
+        MOV R0, R8
+        CALL print_int
+.next:  CALL newline
+        ADD R8, 1
+        CMP R8, 15
+        JLE .loop
+        HALT
+
+fizz:   .str "Fizz"
+buzz:   .str "Buzz"
