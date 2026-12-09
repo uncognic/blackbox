@@ -877,7 +877,7 @@ int main(int argc, char *argv[])
     static const struct { const char *name; int64_t value; } builtins[] = {
         {"EXIT", BBX_EXIT}, {"READ", BBX_READ}, {"WRITE", BBX_WRITE}, {"OPEN", BBX_OPEN},
         {"CLOSE", BBX_CLOSE}, {"SEEK", BBX_SEEK}, {"SLEEP", BBX_SLEEP}, {"RANDOM", BBX_RANDOM},
-        {"GETKEY", BBX_GETKEY}, {"TIME", BBX_TIME},
+        {"GETKEY", BBX_GETKEY}, {"TIME", BBX_TIME}, {"ARG", BBX_ARG},
         {"STDIN", 0}, {"STDOUT", 1}, {"STDERR", 2},
     };
     for (size_t i = 0; i < sizeof builtins / sizeof *builtins; i++)

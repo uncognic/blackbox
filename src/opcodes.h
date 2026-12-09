@@ -90,6 +90,7 @@ enum
     BBX_RANDOM, /* -> random 64-bit value                                      */
     BBX_GETKEY, /* -> key code, or -1 if no key is waiting (non-blocking)      */
     BBX_TIME,   /* -> milliseconds since the VM started                        */
+    BBX_ARG,    /* R0 = n, R1 = addr, R2 = size -> length of argument n, or -1  */
 };
 
 #endif

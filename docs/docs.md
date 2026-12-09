@@ -7,6 +7,12 @@ Blackbox is a small virtual computer. `bbxc` assembles a `.bbx` source file into
 ./bbx hello.bcx
 ```
 
+Anything after the program name is passed to the program, which reads it with `SYS ARG`:
+
+```sh
+./bbx hexdump.bcx somefile
+```
+
 ## The machine
 
 - Memory is 1,048,576 cells. Each cell holds a signed 64-bit number. There are no bytes: a character, a number and an address all take one cell.
