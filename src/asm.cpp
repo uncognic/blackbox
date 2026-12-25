@@ -1,5 +1,5 @@
-/* bbxc: the Blackbox assembler. Usage: bbxc input.bbx output.bcx */
-#define _XOPEN_SOURCE 700 /* realpath */
+// bbxc: the Blackbox assembler. Usage: bbxc input.bbx output.bcx
+#define _XOPEN_SOURCE 700 // realpath
 #include <ctype.h>
 #include <errno.h>
 #include <stdarg.h>
@@ -9,15 +9,15 @@
 #include <string.h>
 #include "opcodes.h"
 
-#define MAX_OPERANDS 64
-#define MAX_DEPTH 32
+constexpr int MAX_OPERANDS = 64;
+constexpr int MAX_DEPTH = 32;
 
-/* errors and memory */
+// errors and memory
 
 static const char *err_file;
 static int err_line;
 
-static void error(const char *fmt, ...)
+[[noreturn]] static void error(const char *fmt, ...)
 {
     va_list ap;
     if (err_line > 0)
@@ -45,41 +45,65 @@ static void *xrealloc(void *p, size_t n)
 static char *xstrdup(const char *s)
 {
     size_t n = strlen(s) + 1;
-    return memcpy(xrealloc(NULL, n), s, n);
+    return (char *)memcpy(xrealloc(nullptr, n), s, n);
 }
 
-/* Growable string. */
-typedef struct
+// Growable string, freed when it goes out of scope.
+struct Str
 {
-    char *s;
-    size_t len, cap;
-} Str;
+    char *s = nullptr;
+    size_t len = 0, cap = 0;
 
-static void str_putn(Str *b, const char *p, size_t n)
-{
-    if (b->len + n + 1 > b->cap)
+    Str() = default;
+    Str(const Str &) = delete;
+    Str &operator=(const Str &) = delete;
+    ~Str() { free(s); }
+
+    void put(const char *p, size_t n)
     {
-        b->cap = (b->len + n + 1) * 2;
-        b->s = xrealloc(b->s, b->cap);
+        if (len + n + 1 > cap)
+        {
+            cap = (len + n + 1) * 2;
+            s = (char *)xrealloc(s, cap);
+        }
+        memcpy(s + len, p, n);
+        len += n;
+        s[len] = '\0';
     }
-    memcpy(b->s + b->len, p, n);
-    b->len += n;
-    b->s[b->len] = '\0';
-}
+    void put(const char *p) { put(p, strlen(p)); }
+    const char *c_str() const { return s ? s : ""; }
+};
 
-static void str_puts(Str *b, const char *p) { str_putn(b, p, strlen(p)); }
+// Growable array of plain structs. Never freed: the assembler exits when it's done.
+template <typename T>
+struct List
+{
+    T *items = nullptr;
+    size_t count = 0, cap = 0;
 
-/* text helpers */
+    T &add()
+    {
+        if (count == cap)
+        {
+            cap = cap ? cap * 2 : 64;
+            items = (T *)xrealloc(items, cap * sizeof(T));
+        }
+        items[count] = T{};
+        return items[count++];
+    }
+};
 
-static int ci_equal(const char *a, const char *b)
+// text helpers
+
+static bool ci_equal(const char *a, const char *b)
 {
     while (*a && tolower((unsigned char)*a) == tolower((unsigned char)*b))
         a++, b++;
     return tolower((unsigned char)*a) == tolower((unsigned char)*b);
 }
 
-static int is_ident_start(int c) { return isalpha(c) || c == '_' || c == '.'; }
-static int is_ident_char(int c) { return isalnum(c) || c == '_' || c == '.'; }
+static bool is_ident_start(int c) { return isalpha(c) || c == '_' || c == '.'; }
+static bool is_ident_char(int c) { return isalnum(c) || c == '_' || c == '.'; }
 
 static char *trim(char *s)
 {
@@ -91,7 +115,7 @@ static char *trim(char *s)
     return s;
 }
 
-/* Skips a quoted literal starting at p; returns the position after the closing quote. */
+// Skips a quoted literal starting at p; returns the position after the closing quote.
 static const char *skip_quoted(const char *p)
 {
     char q = *p++;
@@ -102,7 +126,7 @@ static const char *skip_quoted(const char *p)
     return p + 1;
 }
 
-/* Cuts off a ';' comment (ignoring ones inside quotes) and trims, in place. */
+// Cuts off a ';' comment (ignoring ones inside quotes) and trims, in place.
 static char *strip_comment(char *s)
 {
     for (char *p = s; *p;)
@@ -120,15 +144,14 @@ static char *strip_comment(char *s)
     return trim(s);
 }
 
-/* Splits s at top-level commas (not inside quotes or brackets), in place. */
+// Splits s at top-level commas (not inside quotes or brackets), in place.
 static int split_operands(char *s, char **out)
 {
     int n = 0, depth = 0;
-    char *start = s;
     s = trim(s);
     if (!*s)
         return 0;
-    for (char *p = start = s;; )
+    for (char *p = s, *start = s;;)
     {
         if (*p == '"' || *p == '\'')
         {
@@ -141,7 +164,7 @@ static int split_operands(char *s, char **out)
             depth--;
         if (*p == '\0' || (*p == ',' && depth == 0))
         {
-            int end = *p == '\0';
+            bool end = *p == '\0';
             *p = '\0';
             if (n == MAX_OPERANDS)
                 error("too many operands");
@@ -159,19 +182,19 @@ static int split_operands(char *s, char **out)
     return n;
 }
 
-/* Splits "WORD rest" into its first word and the remainder, in place. */
-static char *first_word(char *s, char **rest)
+// Splits "WORD rest" into its first word and the remainder, in place.
+static char *first_word(char *s, char *&rest)
 {
     char *p = s;
     while (*p && !isspace((unsigned char)*p))
         p++;
     if (*p)
         *p++ = '\0';
-    *rest = trim(p);
+    rest = trim(p);
     return s;
 }
 
-/* Decodes the body of a "..." or '...' literal into out (which needs strlen(tok) bytes). */
+// Decodes the body of a "..." or '...' literal into out (which needs strlen(tok) bytes).
 static size_t unquote(const char *tok, char *out)
 {
     char q = tok[0];
@@ -200,69 +223,61 @@ static size_t unquote(const char *tok, char *out)
     return n;
 }
 
-/* preprocessing: .include and macros */
+// preprocessing: .include and macros
 
-typedef struct
+struct Line
 {
     char *text;
     const char *file;
     int line;
-} Line;
+};
 
-static Line *lines;
-static size_t line_count, line_cap;
+static List<Line> lines;
 
 static void add_line(const char *text)
 {
-    if (line_count == line_cap)
-    {
-        line_cap = line_cap ? line_cap * 2 : 1024;
-        lines = xrealloc(lines, line_cap * sizeof *lines);
-    }
-    lines[line_count].text = xstrdup(text);
-    lines[line_count].file = err_file;
-    lines[line_count].line = err_line;
-    line_count++;
+    Line &l = lines.add();
+    l.text = xstrdup(text);
+    l.file = err_file;
+    l.line = err_line;
 }
 
-typedef struct
+struct Macro
 {
     char *name;
     char *params[MAX_OPERANDS];
     int paramc;
-    char **body;
-    int bodyc;
-} Macro;
+    List<char *> body;
+};
 
-static Macro *macros;
-static size_t macro_count;
+static List<Macro> macros;
 static unsigned expansion_count;
 
 static Macro *find_macro(const char *name)
 {
-    for (size_t i = 0; i < macro_count; i++)
-        if (ci_equal(macros[i].name, name))
-            return &macros[i];
-    return NULL;
+    for (size_t i = 0; i < macros.count; i++)
+        if (ci_equal(macros.items[i].name, name))
+            return &macros.items[i];
+    return nullptr;
 }
 
 static void process_file(const char *path, int depth);
 static void process_line(const char *text, int depth);
 
-static void expand_macro(Macro *m, char *args_text, int depth)
+static void expand_macro(const Macro &m, char *args_text, int depth)
 {
     char *args[MAX_OPERANDS];
     int argc = split_operands(args_text, args);
-    if (argc < m->paramc)
-        error("macro %s expects %d argument(s), got %d", m->name, m->paramc, argc);
+    if (argc < m.paramc)
+        error("macro %s expects %d argument(s), got %d", m.name, m.paramc, argc);
 
     char local[32];
     snprintf(local, sizeof local, ".m%u_", ++expansion_count);
 
-    for (int i = 0; i < m->bodyc; i++)
+    for (size_t i = 0; i < m.body.count; i++)
     {
-        Str out = {0};
-        for (const char *p = m->body[i]; *p;)
+        Str out;
+        for (const char *p = m.body.items[i]; *p;)
         {
             if (p[0] == '$' && isalnum((unsigned char)p[1]))
             {
@@ -270,31 +285,30 @@ static void expand_macro(Macro *m, char *args_text, int depth)
                 while (isalnum((unsigned char)*p) || *p == '_')
                     p++;
                 size_t n = (size_t)(p - start);
-                const char *repl = NULL;
+                const char *repl = nullptr;
                 if (isdigit((unsigned char)*start))
                 {
                     int k = atoi(start);
                     if (k < 1 || k > argc)
-                        error("macro %s uses $%d but got %d argument(s)", m->name, k, argc);
+                        error("macro %s uses $%d but got %d argument(s)", m.name, k, argc);
                     repl = args[k - 1];
                 }
-                for (int k = 0; !repl && k < m->paramc; k++)
-                    if (strlen(m->params[k]) == n && strncmp(m->params[k], start, n) == 0)
+                for (int k = 0; !repl && k < m.paramc; k++)
+                    if (strlen(m.params[k]) == n && strncmp(m.params[k], start, n) == 0)
                         repl = args[k];
                 if (!repl)
-                    error("macro %s has no parameter $%.*s", m->name, (int)n, start);
-                str_puts(&out, repl);
+                    error("macro %s has no parameter $%.*s", m.name, (int)n, start);
+                out.put(repl);
             }
-            else if (p[0] == '@' && p[1] == '@') /* @@name: a label unique to this expansion */
+            else if (p[0] == '@' && p[1] == '@') // @@name: a label unique to this expansion
             {
-                str_puts(&out, local);
+                out.put(local);
                 p += 2;
             }
             else
-                str_putn(&out, p++, 1);
+                out.put(p++, 1);
         }
-        process_line(out.s ? out.s : "", depth + 1);
-        free(out.s);
+        process_line(out.c_str(), depth + 1);
     }
 }
 
@@ -305,7 +319,7 @@ static void process_line(const char *text, int depth)
     char *copy = xstrdup(text);
     char *s = copy;
 
-    /* Put each leading "label:" on its own line. */
+    // Put each leading "label:" on its own line.
     for (;;)
     {
         char *p = s;
@@ -316,83 +330,79 @@ static void process_line(const char *text, int depth)
         if (*p != ':')
             break;
         *p = '\0';
-        Str label = {0};
-        str_puts(&label, s);
-        str_puts(&label, ":");
-        add_line(label.s);
-        free(label.s);
+        Str label;
+        label.put(s);
+        label.put(":");
+        add_line(label.c_str());
         s = trim(p + 1);
     }
 
     if (*s)
     {
         char *rest;
-        char *word = first_word(s, &rest);
+        char *word = first_word(s, rest);
         Macro *m = find_macro(word);
         if (ci_equal(word, ".include"))
         {
             if (rest[0] != '"')
                 error("expected .include \"file\"");
-            char *name = xrealloc(NULL, strlen(rest));
+            char *name = (char *)xrealloc(nullptr, strlen(rest));
             name[unquote(rest, name)] = '\0';
-            /* resolve relative to the including file */
-            Str path = {0};
+            // resolve relative to the including file
+            Str path;
             const char *slash = strrchr(err_file, '/');
             const char *bslash = strrchr(err_file, '\\');
             if (bslash > slash)
                 slash = bslash;
             if (slash && name[0] != '/' && name[0] != '\\' && !(name[0] && name[1] == ':'))
-                str_putn(&path, err_file, (size_t)(slash - err_file + 1));
-            str_puts(&path, name);
+                path.put(err_file, (size_t)(slash - err_file + 1));
+            path.put(name);
             free(name);
-            process_file(path.s, depth + 1);
+            process_file(path.c_str(), depth + 1);
         }
         else if (ci_equal(word, ".macro"))
             error("a macro can't define another macro");
         else if (ci_equal(word, ".endm"))
             error(".endm without .macro");
         else if (m)
-            expand_macro(m, rest, depth);
+            expand_macro(*m, rest, depth);
         else
         {
-            Str full = {0};
-            str_puts(&full, word);
+            Str full;
+            full.put(word);
             if (*rest)
             {
-                str_puts(&full, " ");
-                str_puts(&full, rest);
+                full.put(" ");
+                full.put(rest);
             }
-            add_line(full.s);
-            free(full.s);
+            add_line(full.c_str());
         }
     }
     free(copy);
 }
 
-/* Each file is only included once, so library files can include what they
-   need without clashing. Files are compared by their full path. */
-static int already_included(const char *path)
+// Each file is only included once, so library files can include what they
+// need without clashing. Files are compared by their full path.
+static bool already_included(const char *path)
 {
-    static char **seen;
-    static size_t n_seen;
+    static List<char *> seen;
     char full[4096];
 #ifdef _WIN32
     if (!_fullpath(full, path, sizeof full))
-        return 0;
+        return false;
 #else
     if (!realpath(path, full))
-        return 0; /* doesn't exist: let fopen report it */
+        return false; // doesn't exist: let fopen report it
 #endif
-    for (size_t i = 0; i < n_seen; i++)
+    for (size_t i = 0; i < seen.count; i++)
 #ifdef _WIN32
-        if (_stricmp(seen[i], full) == 0)
+        if (_stricmp(seen.items[i], full) == 0)
 #else
-        if (strcmp(seen[i], full) == 0)
+        if (strcmp(seen.items[i], full) == 0)
 #endif
-            return 1;
-    seen = xrealloc(seen, (n_seen + 1) * sizeof *seen);
-    seen[n_seen++] = xstrdup(full);
-    return 0;
+            return true;
+    seen.add() = xstrdup(full);
+    return false;
 }
 
 static void process_file(const char *path, int depth)
@@ -408,17 +418,15 @@ static void process_file(const char *path, int depth)
         exit(1);
     }
 
-    /* read all lines */
-    char **text = NULL;
-    size_t n = 0;
-    Str cur = {0};
+    // read all lines
+    List<char *> text;
+    Str cur;
     for (int c = 0; c != EOF;)
     {
         c = fgetc(f);
         if (c == '\n' || c == EOF)
         {
-            text = xrealloc(text, (n + 1) * sizeof *text);
-            text[n++] = xstrdup(cur.s ? cur.s : "");
+            text.add() = xstrdup(cur.c_str());
             cur.len = 0;
             if (cur.s)
                 cur.s[0] = '\0';
@@ -426,23 +434,23 @@ static void process_file(const char *path, int depth)
         else
         {
             char ch = (char)c;
-            str_putn(&cur, &ch, 1);
+            cur.put(&ch, 1);
         }
     }
     fclose(f);
-    free(cur.s);
 
     const char *saved_file = err_file;
     int saved_line = err_line;
     err_file = xstrdup(path);
 
+    size_t n = text.count;
     for (size_t i = 0; i < n; i++)
     {
         err_line = (int)i + 1;
-        char *s = strip_comment(text[i]);
+        char *s = strip_comment(text.items[i]);
         char *rest;
         char *copy = xstrdup(s);
-        char *word = first_word(copy, &rest);
+        char *word = first_word(copy, rest);
         if (!ci_equal(word, ".macro"))
         {
             process_line(s, depth);
@@ -450,10 +458,10 @@ static void process_file(const char *path, int depth)
             continue;
         }
 
-        /* .macro name [params] ... .endm */
+        // .macro name [params] ... .endm
         char *params[MAX_OPERANDS + 1];
         int pc = 0;
-        for (char *t = strtok(rest, " \t,"); t; t = strtok(NULL, " \t,"))
+        for (char *t = strtok(rest, " \t,"); t; t = strtok(nullptr, " \t,"))
         {
             if (pc == MAX_OPERANDS + 1)
                 error("too many macro parameters");
@@ -464,68 +472,63 @@ static void process_file(const char *path, int depth)
         if (find_macro(params[0]))
             error("macro %s is already defined", params[0]);
 
-        macros = xrealloc(macros, (macro_count + 1) * sizeof *macros);
-        Macro *m = &macros[macro_count++];
-        memset(m, 0, sizeof *m);
-        m->name = params[0];
-        m->paramc = pc - 1;
+        Macro &m = macros.add();
+        m.name = params[0];
+        m.paramc = pc - 1;
         for (int k = 1; k < pc; k++)
-            m->params[k - 1] = params[k];
+            m.params[k - 1] = params[k];
 
         int start_line = err_line;
         for (i++; i < n; i++)
         {
-            char *b = strip_comment(text[i]);
+            char *b = strip_comment(text.items[i]);
             char *r;
             char *c2 = xstrdup(b);
-            int is_end = ci_equal(first_word(c2, &r), ".endm");
+            bool is_end = ci_equal(first_word(c2, r), ".endm");
             free(c2);
             if (is_end)
                 break;
-            m->body = xrealloc(m->body, (size_t)(m->bodyc + 1) * sizeof *m->body);
-            m->body[m->bodyc++] = b;
+            m.body.add() = b;
         }
         if (i == n)
         {
             err_line = start_line;
-            error("macro %s has no matching .endm", m->name);
+            error("macro %s has no matching .endm", m.name);
         }
     }
     err_file = saved_file;
     err_line = saved_line;
 }
 
-/* symbols */
+// symbols
 
-typedef struct
+struct Symbol
 {
     char *name;
     int64_t value;
-} Symbol;
+};
 
-static Symbol *symbols;
-static size_t symbol_count;
-static char scope[256]; /* last non-local label, for .local labels */
+static List<Symbol> symbols;
+static char scope[256]; // last non-local label, for .local labels
 
 static Symbol *find_symbol(const char *name)
 {
-    for (size_t i = 0; i < symbol_count; i++)
-        if (strcmp(symbols[i].name, name) == 0)
-            return &symbols[i];
-    return NULL;
+    for (size_t i = 0; i < symbols.count; i++)
+        if (strcmp(symbols.items[i].name, name) == 0)
+            return &symbols.items[i];
+    return nullptr;
 }
 
 static void define_symbol(const char *name, int64_t value)
 {
     if (find_symbol(name))
         error("'%s' is already defined", name);
-    symbols = xrealloc(symbols, (symbol_count + 1) * sizeof *symbols);
-    symbols[symbol_count].name = xstrdup(name);
-    symbols[symbol_count].value = value;
-    symbol_count++;
+    Symbol &sym = symbols.add();
+    sym.name = xstrdup(name);
+    sym.value = value;
 }
 
-/* ".loop" -> "function.loop"; other names unchanged. Returns a static buffer. */
+// ".loop" -> "function.loop"; other names unchanged. Returns a static buffer.
 static const char *full_name(const char *name)
 {
     static char buf[512];
@@ -536,7 +539,7 @@ static const char *full_name(const char *name)
     return buf;
 }
 
-/* expressions */
+// expressions
 
 static int parse_register(const char *s)
 {
@@ -553,21 +556,22 @@ static int parse_register(const char *s)
     return r;
 }
 
-typedef struct
+struct Value
 {
-    int reg;     /* -1 if none */
-    int64_t num;
-} Value;
+    int reg = -1; // -1 if none
+    int64_t num = 0;
+};
 
-static int final_pass;
+static bool final_pass;
 
-/* Parses: [-] term { (+|-) term }, where a term is a number, 'c', a symbol, or
- * (if allow_reg) at most one register added with +. */
-static Value eval(const char *s, int allow_reg)
+// Parses: [-] term { (+|-) term }, where a term is a number, 'c', a symbol, or
+// (if allow_reg) at most one register added with +.
+static Value eval(const char *s, bool allow_reg)
 {
-    Value v = {-1, 0};
+    Value v;
     const char *p = s;
-    int sign = 1, first = 1;
+    int sign = 1;
+    bool first = true;
     for (;;)
     {
         while (isspace((unsigned char)*p))
@@ -639,7 +643,7 @@ static Value eval(const char *s, int allow_reg)
             error("expected a value in '%s'", s);
 
         v.num = (int64_t)((uint64_t)v.num + (uint64_t)(sign * term));
-        first = 0;
+        first = false;
         while (isspace((unsigned char)*p))
             p++;
         if (!*p)
@@ -650,46 +654,39 @@ static Value eval(const char *s, int allow_reg)
     }
 }
 
-/* Evaluates a constant that must be known during the first pass. */
+// Evaluates a constant that must be known during the first pass.
 static int64_t eval_now(const char *s)
 {
-    int saved = final_pass;
-    final_pass = 1;
-    int64_t v = eval(s, 0).num;
+    bool saved = final_pass;
+    final_pass = true;
+    int64_t v = eval(s, false).num;
     final_pass = saved;
     return v;
 }
 
-/* output */
+// output
 
-static int64_t *cells;
-static size_t cell_count, cell_cap;
+static List<int64_t> cells;
 
 static void emit(int64_t v)
 {
-    if (cell_count >= MEM_CELLS)
+    if (cells.count >= MEM_CELLS)
         error("program does not fit in memory (%u cells)", MEM_CELLS);
-    if (cell_count == cell_cap)
-    {
-        cell_cap = cell_cap ? cell_cap * 2 : 4096;
-        cells = xrealloc(cells, cell_cap * sizeof *cells);
-    }
-    cells[cell_count++] = v;
+    cells.add() = v;
 }
 
-/* instructions
- * Operand signature letters:
- *   r  a register          -> A
- *   v  a value (reg+const) -> B/flags/imm
- *   m  [value]             -> B/flags/imm, used as an address
- */
-typedef struct
+// instructions
+// Operand signature letters:
+//   r  a register          -> A
+//   v  a value (reg+const) -> B/flags/imm
+//   m  [value]             -> B/flags/imm, used as an address
+struct Instr
 {
     const char *name;
-    uint8_t op;
+    Op op;
     const char *sig;
     uint8_t cc;
-} Instr;
+};
 
 static const Instr instrs[] = {
     {"HALT", OP_HALT, "", 0},
@@ -726,35 +723,34 @@ static const Instr instrs[] = {
     {"SYS", OP_SYS, "v", 0},
 };
 
-static void usage_error(const Instr *in)
+[[noreturn]] static void usage_error(const Instr &in)
 {
-    static const char *names[] = {['r'] = "register", ['v'] = "value", ['m'] = "[address]"};
-    Str u = {0};
-    str_puts(&u, in->name);
-    for (const char *c = in->sig; *c; c++)
+    Str u;
+    u.put(in.name);
+    for (const char *c = in.sig; *c; c++)
     {
-        str_puts(&u, c == in->sig ? " " : ", ");
-        str_puts(&u, names[(unsigned char)*c]);
+        u.put(c == in.sig ? " " : ", ");
+        u.put(*c == 'r' ? "register" : *c == 'v' ? "value" : "[address]");
     }
-    error("usage: %s", u.s);
+    error("usage: %s", u.c_str());
 }
 
 static void instruction(const char *mnem, char *rest)
 {
-    const Instr *in = NULL;
-    for (size_t i = 0; i < sizeof instrs / sizeof *instrs && !in; i++)
-        if (ci_equal(instrs[i].name, mnem))
-            in = &instrs[i];
+    const Instr *in = nullptr;
+    for (const Instr &i : instrs)
+        if (ci_equal(i.name, mnem))
+            in = &i;
     if (!in)
         error("unknown instruction '%s'", mnem);
 
     char *ops[MAX_OPERANDS];
     int n = split_operands(rest, ops);
     if (n != (int)strlen(in->sig))
-        usage_error(in);
+        usage_error(*in);
 
     unsigned a = in->cc;
-    Value v = {-1, 0};
+    Value v;
     for (int k = 0; k < n; k++)
     {
         char *o = ops[k];
@@ -764,7 +760,7 @@ static void instruction(const char *mnem, char *rest)
         {
             int r = parse_register(o);
             if (r < 0)
-                usage_error(in);
+                usage_error(*in);
             a = (unsigned)r;
             break;
         }
@@ -772,15 +768,15 @@ static void instruction(const char *mnem, char *rest)
         {
             size_t len = strlen(o);
             if (o[0] != '[' || o[len - 1] != ']')
-                usage_error(in);
+                usage_error(*in);
             o[len - 1] = '\0';
-            v = eval(o + 1, 1);
+            v = eval(o + 1, true);
             break;
         }
         case 'v':
             if (o[0] == '[')
                 error("%s takes a value, not a memory operand (use LOAD to read memory)", in->name);
-            v = eval(o, 1);
+            v = eval(o, true);
             break;
         }
     }
@@ -792,7 +788,7 @@ static void instruction(const char *mnem, char *rest)
     emit((int64_t)(in->op | (uint64_t)a << 8 | b << 16 | flags << 24 | (uint64_t)(uint32_t)(int32_t)v.num << 32));
 }
 
-/* .data / .str items: numbers, symbols, or "strings" (one cell per character). */
+// .data / .str items: numbers, symbols, or "strings" (one cell per character).
 static void data_items(char *rest)
 {
     char *ops[MAX_OPERANDS];
@@ -801,14 +797,14 @@ static void data_items(char *rest)
     {
         if (ops[k][0] == '"')
         {
-            char *s = xrealloc(NULL, strlen(ops[k]));
+            char *s = (char *)xrealloc(nullptr, strlen(ops[k]));
             size_t len = unquote(ops[k], s);
             for (size_t i = 0; i < len; i++)
                 emit((unsigned char)s[i]);
             free(s);
         }
         else
-            emit(eval(ops[k], 0).num);
+            emit(eval(ops[k], false).num);
     }
 }
 
@@ -832,7 +828,7 @@ static void directive(const char *name, char *rest)
     else if (ci_equal(name, ".equ"))
     {
         char *value;
-        char *sym = first_word(rest, &value);
+        char *sym = first_word(rest, value);
         size_t len = strlen(sym);
         if (len && sym[len - 1] == ',')
             sym[len - 1] = '\0';
@@ -849,21 +845,21 @@ static void directive(const char *name, char *rest)
         error("unknown directive '%s'", name);
 }
 
-/* Both passes run the same code, so addresses always agree. The first pass
- * defines labels (unknown symbols count as 0); the second resolves them. */
+// Both passes run the same code, so addresses always agree. The first pass
+// defines labels (unknown symbols count as 0); the second resolves them.
 static void assemble(int pass)
 {
     final_pass = pass == 2;
-    cell_count = 0;
+    cells.count = 0;
     scope[0] = '\0';
-    for (size_t i = 0; i < line_count; i++)
+    for (size_t i = 0; i < lines.count; i++)
     {
-        err_file = lines[i].file;
-        err_line = lines[i].line;
-        char *s = xstrdup(lines[i].text);
+        err_file = lines.items[i].file;
+        err_line = lines.items[i].line;
+        char *s = xstrdup(lines.items[i].text);
         size_t len = strlen(s);
 
-        if (s[len - 1] == ':') /* label (process_line put each one on its own line) */
+        if (s[len - 1] == ':') // label (process_line put each one on its own line)
         {
             s[len - 1] = '\0';
             if (parse_register(s) >= 0)
@@ -871,12 +867,12 @@ static void assemble(int pass)
             if (s[0] != '.')
                 snprintf(scope, sizeof scope, "%s", s);
             if (!final_pass)
-                define_symbol(full_name(s), (int64_t)cell_count);
+                define_symbol(full_name(s), (int64_t)cells.count);
         }
         else
         {
             char *rest;
-            char *word = first_word(s, &rest);
+            char *word = first_word(s, rest);
             if (word[0] == '.')
                 directive(word, rest);
             else
@@ -901,15 +897,19 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    /* built-in constants */
-    static const struct { const char *name; int64_t value; } builtins[] = {
+    // built-in constants
+    static const struct
+    {
+        const char *name;
+        int64_t value;
+    } builtins[] = {
         {"EXIT", BBX_EXIT}, {"READ", BBX_READ}, {"WRITE", BBX_WRITE}, {"OPEN", BBX_OPEN},
         {"CLOSE", BBX_CLOSE}, {"SEEK", BBX_SEEK}, {"SLEEP", BBX_SLEEP}, {"RANDOM", BBX_RANDOM},
         {"GETKEY", BBX_GETKEY}, {"TIME", BBX_TIME}, {"ARG", BBX_ARG},
         {"STDIN", 0}, {"STDOUT", 1}, {"STDERR", 2},
     };
-    for (size_t i = 0; i < sizeof builtins / sizeof *builtins; i++)
-        define_symbol(builtins[i].name, builtins[i].value);
+    for (const auto &b : builtins)
+        define_symbol(b.name, b.value);
 
     err_file = argv[1];
     process_file(argv[1], 0);
@@ -928,10 +928,10 @@ int main(int argc, char *argv[])
     }
     fwrite(BCX_MAGIC, 1, BCX_MAGIC_SIZE, f);
     write_u32(f, (uint32_t)entry);
-    write_u32(f, (uint32_t)cell_count);
-    for (size_t i = 0; i < cell_count; i++)
+    write_u32(f, (uint32_t)cells.count);
+    for (size_t i = 0; i < cells.count; i++)
     {
-        uint64_t v = (uint64_t)cells[i];
+        uint64_t v = (uint64_t)cells.items[i];
         for (int k = 0; k < 8; k++)
             fputc((int)(v >> (8 * k)) & 0xFF, f);
     }

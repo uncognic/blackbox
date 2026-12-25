@@ -1,4 +1,4 @@
-/* bbx: the Blackbox virtual machine. Usage: bbx program.bcx [arguments...] */
+// bbx: the Blackbox virtual machine. Usage: bbx program.bcx [arguments...]
 #define _POSIX_C_SOURCE 200809L
 #include <stdarg.h>
 #include <stdint.h>
@@ -19,18 +19,18 @@
 #include <unistd.h>
 #endif
 
-#define MAX_FILES 16
+constexpr int MAX_FILES = 16;
 
 static int64_t *mem;
 static int64_t regs[REGISTERS];
 static uint64_t pc, op_pc;
-static int zf, sf, cf, of;
+static bool zf, sf, cf, of;
 static FILE *files[MAX_FILES];
 static uint64_t start_ms;
-static int prog_argc; /* argument 0 is the .bcx path, like argv[0] in C */
+static int prog_argc; // argument 0 is the .bcx path, like argv[0] in C
 static char **prog_argv;
 
-static void fail(const char *fmt, ...)
+[[noreturn]] static void fail(const char *fmt, ...)
 {
     va_list ap;
     fflush(stdout);
@@ -42,27 +42,27 @@ static void fail(const char *fmt, ...)
     exit(1);
 }
 
-static int64_t *cell(int64_t addr)
+static int64_t &cell(int64_t addr)
 {
     if (addr < 0 || addr >= (int64_t)MEM_CELLS)
         fail("address %lld is outside memory (0-%u)", (long long)addr, MEM_CELLS - 1);
-    return &mem[addr];
+    return mem[addr];
 }
 
 static void push(int64_t v)
 {
     regs[REG_SP]--;
-    *cell(regs[REG_SP]) = v;
+    cell(regs[REG_SP]) = v;
 }
 
-static int64_t pop(void)
+static int64_t pop()
 {
     if (regs[REG_SP] >= (int64_t)MEM_CELLS)
         fail("stack underflow");
-    return *cell(regs[REG_SP]++);
+    return cell(regs[REG_SP]++);
 }
 
-static int condition(int cc)
+static bool condition(unsigned cc)
 {
     switch (cc)
     {
@@ -77,17 +77,16 @@ static int condition(int cc)
     case CC_A: return !cf && !zf;
     case CC_AE: return !cf;
     }
-    fail("invalid condition code %d", cc);
-    return 0;
+    fail("invalid condition code %u", cc);
 }
 
-/* platform */
+// platform
 
-static uint64_t random_u64(void)
+static uint64_t random_u64()
 {
     uint64_t v = 0;
 #ifdef _WIN32
-    if (!BCRYPT_SUCCESS(BCryptGenRandom(NULL, (PUCHAR)&v, sizeof v, BCRYPT_USE_SYSTEM_PREFERRED_RNG)))
+    if (!BCRYPT_SUCCESS(BCryptGenRandom(nullptr, (PUCHAR)&v, sizeof v, BCRYPT_USE_SYSTEM_PREFERRED_RNG)))
         fail("random number generation failed");
 #else
     FILE *f = fopen("/dev/urandom", "rb");
@@ -98,12 +97,12 @@ static uint64_t random_u64(void)
     return v;
 }
 
-static uint64_t now_ms(void)
+static uint64_t now_ms()
 {
 #ifdef _WIN32
     return GetTickCount64();
 #else
-    struct timespec ts;
+    timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
 #endif
@@ -116,18 +115,18 @@ static void sleep_ms(int64_t ms)
 #ifdef _WIN32
     Sleep((DWORD)ms);
 #else
-    struct timespec ts = {(time_t)(ms / 1000), (long)(ms % 1000) * 1000000L};
-    nanosleep(&ts, NULL);
+    timespec ts = {(time_t)(ms / 1000), (long)(ms % 1000) * 1000000L};
+    nanosleep(&ts, nullptr);
 #endif
 }
 
-static int64_t get_key(void)
+static int64_t get_key()
 {
 #ifdef _WIN32
     return _kbhit() ? _getch() : -1;
 #else
-    struct termios oldt, newt;
-    int is_tty = tcgetattr(STDIN_FILENO, &oldt) == 0;
+    termios oldt, newt;
+    bool is_tty = tcgetattr(STDIN_FILENO, &oldt) == 0;
     if (is_tty)
     {
         newt = oldt;
@@ -149,7 +148,7 @@ static int64_t get_key(void)
 #endif
 }
 
-/* system calls */
+// system calls
 
 static FILE *file(int64_t fd)
 {
@@ -158,12 +157,11 @@ static FILE *file(int64_t fd)
     return files[fd];
 }
 
-/* Reads a 0-terminated string from memory, one character per cell. */
+// Reads a 0-terminated string from memory, one character per cell.
 static void read_string(int64_t addr, char *buf, size_t size)
 {
-    size_t i = 0;
-    for (; i + 1 < size; i++)
-        if ((buf[i] = (char)*cell(addr + (int64_t)i)) == '\0')
+    for (size_t i = 0; i + 1 < size; i++)
+        if ((buf[i] = (char)cell(addr + (int64_t)i)) == '\0')
             return;
     fail("string at %lld is too long", (long long)addr);
 }
@@ -186,8 +184,8 @@ static void sys(int64_t n)
             int ch = fgetc(f);
             if (ch == EOF)
                 break;
-            *cell(b + i++) = ch;
-            if (f == stdin && ch == '\n') /* like a terminal: return after each line */
+            cell(b + i++) = ch;
+            if (f == stdin && ch == '\n') // like a terminal: return after each line
                 break;
         }
         regs[0] = i;
@@ -199,7 +197,7 @@ static void sys(int64_t n)
         if (f == stderr)
             fflush(stdout);
         for (int64_t i = 0; i < c; i++)
-            fputc((int)(*cell(b + i) & 0xFF), f);
+            fputc((int)(cell(b + i) & 0xFF), f);
         regs[0] = c;
         break;
     }
@@ -227,7 +225,7 @@ static void sys(int64_t n)
         if (a > 2)
         {
             fclose(file(a));
-            files[a] = NULL;
+            files[a] = nullptr;
         }
         break;
     case BBX_SEEK:
@@ -247,7 +245,7 @@ static void sys(int64_t n)
     case BBX_TIME:
         regs[0] = (int64_t)(now_ms() - start_ms);
         break;
-    case BBX_ARG: /* copies as much as fits, always 0-terminated; returns the full length */
+    case BBX_ARG: // copies as much as fits, always 0-terminated; returns the full length
     {
         if (a < 0 || a >= prog_argc)
         {
@@ -257,7 +255,7 @@ static void sys(int64_t n)
         const char *s = prog_argv[a];
         int64_t len = (int64_t)strlen(s);
         for (int64_t i = 0; i < c && i <= len; i++)
-            *cell(b + i) = i < len && i < c - 1 ? (unsigned char)s[i] : 0;
+            cell(b + i) = i < len && i < c - 1 ? (unsigned char)s[i] : 0;
         regs[0] = len;
         break;
     }
@@ -266,13 +264,13 @@ static void sys(int64_t n)
     }
 }
 
-/* execution */
+// execution
 
-static void run(void)
+static void run()
 {
     for (;;)
     {
-        if (pc >= MEM_CELLS) /* op_pc still points at the jump that got us here */
+        if (pc >= MEM_CELLS) // op_pc still points at the jump that got us here
             fail("jumped outside memory, to %lld", (long long)pc);
         op_pc = pc;
         uint64_t ins = (uint64_t)mem[pc++];
@@ -286,48 +284,48 @@ static void run(void)
             fail("invalid register in instruction 0x%016llx", (unsigned long long)ins);
         if (flags & F_REG)
             value = (int64_t)((uint64_t)value + (uint64_t)regs[b]);
-        int64_t *r = &regs[a];
+        int64_t &r = regs[a];
 
         switch (op)
         {
         case OP_HALT: return;
-        case OP_MOV: *r = value; break;
-        case OP_LOAD: *r = *cell(value); break;
-        case OP_STORE: *cell(value) = *r; break;
-        /* + - * via unsigned so overflow wraps instead of being undefined */
-        case OP_ADD: *r = (int64_t)((uint64_t)*r + (uint64_t)value); break;
-        case OP_SUB: *r = (int64_t)((uint64_t)*r - (uint64_t)value); break;
-        case OP_MUL: *r = (int64_t)((uint64_t)*r * (uint64_t)value); break;
+        case OP_MOV: r = value; break;
+        case OP_LOAD: r = cell(value); break;
+        case OP_STORE: cell(value) = r; break;
+        // + - * via unsigned so overflow wraps instead of being undefined
+        case OP_ADD: r = (int64_t)((uint64_t)r + (uint64_t)value); break;
+        case OP_SUB: r = (int64_t)((uint64_t)r - (uint64_t)value); break;
+        case OP_MUL: r = (int64_t)((uint64_t)r * (uint64_t)value); break;
         case OP_DIV:
         case OP_MOD:
             if (value == 0)
                 fail("division by zero");
-            if (value == -1) /* INT64_MIN / -1 would overflow */
-                *r = op == OP_DIV ? (int64_t)(0 - (uint64_t)*r) : 0;
+            if (value == -1) // INT64_MIN / -1 would overflow
+                r = op == OP_DIV ? (int64_t)(0 - (uint64_t)r) : 0;
             else
-                *r = op == OP_DIV ? *r / value : *r % value;
+                r = op == OP_DIV ? r / value : r % value;
             break;
-        case OP_AND: *r &= value; break;
-        case OP_OR: *r |= value; break;
-        case OP_XOR: *r ^= value; break;
-        case OP_SHL: *r = (int64_t)((uint64_t)*r << (value & 63)); break;
-        case OP_SHR: *r = (int64_t)((uint64_t)*r >> (value & 63)); break;
-        case OP_NOT: *r = ~*r; break;
+        case OP_AND: r &= value; break;
+        case OP_OR: r |= value; break;
+        case OP_XOR: r ^= value; break;
+        case OP_SHL: r = (int64_t)((uint64_t)r << (value & 63)); break;
+        case OP_SHR: r = (int64_t)((uint64_t)r >> (value & 63)); break;
+        case OP_NOT: r = ~r; break;
         case OP_CMP:
         {
-            int64_t res = (int64_t)((uint64_t)*r - (uint64_t)value);
+            int64_t res = (int64_t)((uint64_t)r - (uint64_t)value);
             zf = res == 0;
             sf = res < 0;
-            cf = (uint64_t)*r < (uint64_t)value;
-            of = ((*r ^ value) & (*r ^ res)) < 0;
+            cf = (uint64_t)r < (uint64_t)value;
+            of = ((r ^ value) & (r ^ res)) < 0;
             break;
         }
         case OP_JMP: pc = (uint64_t)value; break;
-        case OP_JCC: if (condition((int)a)) pc = (uint64_t)value; break;
+        case OP_JCC: if (condition(a)) pc = (uint64_t)value; break;
         case OP_CALL: push((int64_t)pc); pc = (uint64_t)value; break;
         case OP_RET: pc = (uint64_t)pop(); break;
         case OP_PUSH: push(value); break;
-        case OP_POP: *r = pop(); break;
+        case OP_POP: r = pop(); break;
         case OP_SYS: sys(value); break;
         default: fail("unknown opcode %u (running into data? check for a missing HALT or RET)", op);
         }
@@ -352,8 +350,8 @@ static void load(const char *path)
     }
     char magic[BCX_MAGIC_SIZE];
     uint32_t entry = 0, count = 0;
-    int ok = fread(magic, 1, BCX_MAGIC_SIZE, f) == BCX_MAGIC_SIZE &&
-             memcmp(magic, BCX_MAGIC, BCX_MAGIC_SIZE) == 0;
+    bool ok = fread(magic, 1, BCX_MAGIC_SIZE, f) == BCX_MAGIC_SIZE &&
+              memcmp(magic, BCX_MAGIC, BCX_MAGIC_SIZE) == 0;
     if (ok)
     {
         entry = read_u32(f);
@@ -387,20 +385,20 @@ int main(int argc, char *argv[])
     }
     prog_argc = argc - 1;
     prog_argv = argv + 1;
-    mem = calloc(MEM_CELLS, sizeof *mem);
+    mem = (int64_t *)calloc(MEM_CELLS, sizeof *mem);
     if (!mem)
     {
         fputs("bbx: out of memory\n", stderr);
         return 1;
     }
 #ifdef _WIN32
-    { /* let ANSI escape sequences (colors, clear screen) work in the Windows console */
+    { // let ANSI escape sequences (colors, clear screen) work in the Windows console
         HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
         DWORD mode;
         if (GetConsoleMode(h, &mode))
             SetConsoleMode(h, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
     }
-    _setmode(_fileno(stdin), _O_BINARY); /* read input byte for byte, no CRLF translation */
+    _setmode(_fileno(stdin), _O_BINARY); // read input byte for byte, no CRLF translation
 #endif
     files[0] = stdin;
     files[1] = stdout;

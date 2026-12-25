@@ -15,13 +15,13 @@ A small virtual computer: 64-bit cells, 16 registers, about 20 instructions, and
 - License: [LICENSE](LICENSE)
 
 ## Build
-It's plain C99 with no dependencies: `src/vm.c` is the VM (`bbx`), `src/asm.c` is the assembler (`bbxc`).
+It's C-style C++17 with no dependencies: no exceptions, no RTTI and no standard library containers. `src/vm.cpp` is the VM (`bbx`), `src/asm.cpp` is the assembler (`bbxc`).
 
 ### Unix-like
-Run `make` (any C compiler; set `CC` to choose one). `make test` runs the examples and checks their output.
+Run `make` (any C++ compiler; set `CXX` to choose one). `make test` runs the examples and checks their output.
 
 ### Windows
-Install [Zig](https://ziglang.org) (`winget install zig.zig`) and run `build.bat`. To use another compiler, set `CC` first, e.g. `set CC=clang`.
+Install [Zig](https://ziglang.org) (`winget install zig.zig`) and run `build.bat`. To use another compiler, set `CXX` first, e.g. `set CXX=clang++`.
 
 ## Example
 

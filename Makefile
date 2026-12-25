@@ -1,5 +1,6 @@
-CC ?= cc
-CFLAGS ?= -std=c99 -Wall -Wextra -O2
+# C-style C++: no exceptions, no RTTI, no standard library containers.
+CXX ?= c++
+CXXFLAGS ?= -std=c++17 -Wall -Wextra -O2 -fno-exceptions -fno-rtti
 
 ifeq ($(OS),Windows_NT)
 EXE := .exe
@@ -8,11 +9,11 @@ endif
 
 all: bbx$(EXE) bbxc$(EXE)
 
-bbx$(EXE): src/vm.c src/opcodes.h
-	$(CC) $(CFLAGS) src/vm.c -o $@ $(VM_LIBS)
+bbx$(EXE): src/vm.cpp src/opcodes.h
+	$(CXX) $(CXXFLAGS) src/vm.cpp -o $@ $(VM_LIBS)
 
-bbxc$(EXE): src/asm.c src/opcodes.h
-	$(CC) $(CFLAGS) src/asm.c -o $@
+bbxc$(EXE): src/asm.cpp src/opcodes.h
+	$(CXX) $(CXXFLAGS) src/asm.cpp -o $@
 
 # Assembles every example and checks the output of the ones in tests/.
 test: all

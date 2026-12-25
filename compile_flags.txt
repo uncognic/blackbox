@@ -1,4 +1,7 @@
--std=c99
+-xc++
+-std=c++17
 -Wall
 -Wextra
+-fno-exceptions
+-fno-rtti
 -Isrc
